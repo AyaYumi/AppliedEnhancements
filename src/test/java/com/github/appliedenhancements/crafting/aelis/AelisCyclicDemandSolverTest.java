@@ -106,6 +106,27 @@ class AelisCyclicDemandSolverTest {
     }
 
     @Test
+    void reservesStockConsumedByTheCycleAndByDownstreamCrafts() {
+        var variants = Map.of(
+                "blank", List.of(variant("makeBlank", "blank", 2,
+                        input("glass", 2), input("crystal", 1))),
+                "glass", List.of(variant("makeGlass", "glass", 4, input("dust", 5))),
+                "dust", List.of(variant("crushCrystal", "dust", 1, input("crystal", 1))),
+                "crystal", List.of(variant("restoreCrystal", "crystal", 1, input("dust", 1))));
+
+        var result = solve(variants, Map.of("blank", bi(192)),
+                Map.of("crystal", bi(272), "glass", bi(128)), limits(256, 1_000_000));
+
+        assertTrue(result.solved(), () -> String.valueOf(result.failure()));
+        var plan = result.plan();
+        assertTrue(plan.missing().isEmpty());
+        assertEquals(bi(80), plan.firings().get("crushCrystal"));
+        assertEquals(Map.of("crystal", bi(176), "glass", bi(128)), plan.requiredAvailable());
+        assertEquals(Map.of("crystal", bi(80)), plan.minimumSeeds());
+        assertTrue(plan.surplus().isEmpty());
+    }
+
+    @Test
     void solvesLargeNearNeutralSelfFeedbackWithoutLinearIteration() {
         var variants = Map.of(
                 "A", List.of(variant(

@@ -79,9 +79,11 @@ final class AelisCyclicDemandSolver<K, V> {
         LONG_RANGE_OVERFLOW
     }
 
+    /** Surplus is what remains in the execution inventory after fulfilling demand. */
     record Plan<K, V>(Map<V, BigInteger> firings,
             Map<K, BigInteger> missing,
             Map<K, BigInteger> requiredAvailable,
+            Map<K, BigInteger> minimumSeeds,
             Map<K, BigInteger> demands,
             Map<K, BigInteger> surplus,
             List<ScheduleStep<K, V>> executionSchedule,
@@ -90,6 +92,7 @@ final class AelisCyclicDemandSolver<K, V> {
             firings = Map.copyOf(firings);
             missing = Map.copyOf(missing);
             requiredAvailable = Map.copyOf(requiredAvailable);
+            minimumSeeds = Map.copyOf(minimumSeeds);
             demands = Map.copyOf(demands);
             surplus = Map.copyOf(surplus);
             executionSchedule = List.copyOf(executionSchedule);
@@ -179,7 +182,7 @@ final class AelisCyclicDemandSolver<K, V> {
                 ordered.add(new Component<>(component, component.size() > 1
                         || adjacency.getOrDefault(first, Set.of()).contains(first)));
             }
-            topology = new Topology<>(startingKeys, List.copyOf(keys), List.copyOf(ordered), largest);
+            topology = new Topology<>(startingKeys, List.copyOf(ordered), largest);
             return topology;
         }
 
@@ -201,8 +204,7 @@ final class AelisCyclicDemandSolver<K, V> {
         }
     }
 
-    private record Topology<K>(List<K> startingKeys, List<K> keys,
-            List<Component<K>> inOrder, int largestComponent) {
+    private record Topology<K>(List<K> startingKeys, List<Component<K>> inOrder, int largestComponent) {
     }
 
     private record Component<K>(List<K> keys, boolean cyclic) {
@@ -255,6 +257,7 @@ final class AelisCyclicDemandSolver<K, V> {
         var firings = new LinkedHashMap<V, BigInteger>();
         var missing = new LinkedHashMap<K, BigInteger>();
         var requiredAvailable = new LinkedHashMap<K, BigInteger>();
+        var minimumSeeds = new LinkedHashMap<K, BigInteger>();
         var surplus = new LinkedHashMap<K, BigInteger>();
         var cyclicSchedules = new ArrayList<List<ScheduleStep<K, V>>>();
 
@@ -271,6 +274,17 @@ final class AelisCyclicDemandSolver<K, V> {
             boolean hasProducer = component.stream().anyMatch(
                     key -> !model.variants.getOrDefault(key, List.of()).isEmpty());
             if (!hasProducer) {
+                // A material without a producer has no outgoing edges and is a singleton.
+                K key = component.getFirst();
+                BigInteger demand = demands.get(key);
+                BigInteger reserved = demand.min(value(available, key));
+                if (reserved.signum() > 0) {
+                    requiredAvailable.put(key, reserved);
+                }
+                BigInteger shortage = demand.subtract(reserved);
+                if (shortage.signum() > 0) {
+                    missing.put(key, shortage);
+                }
                 continue;
             }
 
@@ -281,32 +295,15 @@ final class AelisCyclicDemandSolver<K, V> {
                         ? Failure.NO_INTEGER_SOLUTION : stoppedBy);
             }
             mergePositive(firings, componentPlan.firings);
-            mergePositive(missing, componentPlan.missing);
-            mergeMaximum(requiredAvailable, componentPlan.requiredAvailable);
-            mergePositive(surplus, componentPlan.surplus);
+            missing.putAll(componentPlan.missing);
+            requiredAvailable.putAll(componentPlan.requiredAvailable);
+            surplus.putAll(componentPlan.surplus);
             if (part.cyclic && !componentPlan.executionSchedule.isEmpty()) {
+                minimumSeeds.putAll(componentPlan.minimumSeeds);
                 cyclicSchedules.add(componentPlan.executionSchedule);
             }
             for (var entry : componentPlan.externalDemands.entrySet()) {
                 demands.merge(entry.getKey(), entry.getValue(), BigInteger::add);
-            }
-        }
-
-        for (K key : topology.keys) {
-            checkInterrupted();
-            BigInteger demand = value(demands, key);
-            if (!positive(demand)) {
-                continue;
-            }
-            if (model.variants.getOrDefault(key, List.of()).isEmpty()) {
-                BigInteger shortage = demand.subtract(value(available, key));
-                if (shortage.signum() > 0) {
-                    missing.merge(key, shortage, BigInteger::add);
-                }
-            }
-            BigInteger directUse = value(available, key).min(demand);
-            if (directUse.signum() > 0) {
-                requiredAvailable.merge(key, directUse, BigInteger::max);
             }
         }
 
@@ -324,7 +321,7 @@ final class AelisCyclicDemandSolver<K, V> {
         }
 
         return new Result<>(
-                new Plan<>(firings, missing, requiredAvailable,
+                new Plan<>(firings, missing, requiredAvailable, minimumSeeds,
                         demands, surplus, executionSchedule, exploredStates),
                 Failure.NONE, exploredStates);
     }
@@ -493,6 +490,8 @@ final class AelisCyclicDemandSolver<K, V> {
 
         var firingMap = new LinkedHashMap<V, BigInteger>();
         var externalDemands = new LinkedHashMap<K, BigInteger>();
+        var componentRequired = new LinkedHashMap<K, BigInteger>();
+        var componentSeeds = new LinkedHashMap<K, BigInteger>();
         var componentSurplus = new LinkedHashMap<K, BigInteger>();
         for (int index = 0; index < size; index++) {
             Variant<K, V> variant = selected[index];
@@ -510,29 +509,30 @@ final class AelisCyclicDemandSolver<K, V> {
             }
         }
         for (K key : component) {
-            BigInteger balance = value(available, key)
-                    .add(value(seedSchedule.missing, key))
+            checkInterrupted();
+            BigInteger initial = value(available, key);
+            BigInteger minimumDuringFirings = seedSchedule.minimumBalance.get(key);
+            BigInteger afterDemand = seedSchedule.balance.get(key)
                     .subtract(value(accumulatedDemands, key));
-            for (int pattern = 0; pattern < size; pattern++) {
-                checkInterrupted();
-                Variant<K, V> variant = selected[pattern];
-                if (variant == null || firings[pattern].signum() == 0) {
-                    continue;
-                }
-                if (key.equals(variant.output)) {
-                    balance = balance.add(
-                            variant.outputAmount.multiply(firings[pattern]));
-                }
-                balance = balance.subtract(
-                        internalInputAmount(variant, key).multiply(firings[pattern]));
+            // Removing initial stock lowers the balance at every step. Include the
+            // final delivery to downstream consumers when finding what can stay in ME.
+            BigInteger unusedInitial = minimumDuringFirings.min(afterDemand);
+            BigInteger reserved = initial.subtract(unusedInitial);
+            if (reserved.signum() > 0) {
+                componentRequired.put(key, reserved);
             }
-            if (balance.signum() > 0) {
-                componentSurplus.put(key, balance);
+            BigInteger seed = initial.subtract(minimumDuringFirings);
+            if (seed.signum() > 0) {
+                componentSeeds.put(key, seed);
+            }
+            BigInteger leftover = afterDemand.subtract(unusedInitial);
+            if (leftover.signum() > 0) {
+                componentSurplus.put(key, leftover);
             }
         }
         return new ComponentPlan<>(
                 firingMap, seedSchedule.missing,
-                seedSchedule.requiredAvailable,
+                componentRequired, componentSeeds,
                 externalDemands, componentSurplus,
                 seedSchedule.executionSchedule);
     }
@@ -684,16 +684,7 @@ final class AelisCyclicDemandSolver<K, V> {
             remaining[selectedPattern] =
                     remaining[selectedPattern].subtract(selectedBatch);
         }
-        var requiredAvailable = new LinkedHashMap<K, BigInteger>();
-        for (K key : component) {
-            BigInteger required = value(available, key)
-                    .subtract(value(minimumBalance, key));
-            if (required.signum() > 0) {
-                requiredAvailable.put(key, required);
-            }
-        }
-        return new SeedSchedule<>(
-                missing, requiredAvailable, executionSchedule);
+        return new SeedSchedule<>(missing, balance, minimumBalance, executionSchedule);
     }
 
     static void checkInterrupted() throws InterruptedException {
@@ -886,15 +877,6 @@ final class AelisCyclicDemandSolver<K, V> {
         }
     }
 
-    private static <K> void mergeMaximum(
-            Map<K, BigInteger> target, Map<K, BigInteger> addition) {
-        for (var entry : addition.entrySet()) {
-            if (entry.getValue().signum() > 0) {
-                target.merge(entry.getKey(), entry.getValue(), BigInteger::max);
-            }
-        }
-    }
-
     private static void requirePositive(BigInteger value, String label) {
         Objects.requireNonNull(value, label);
         if (value.signum() <= 0) {
@@ -905,13 +887,15 @@ final class AelisCyclicDemandSolver<K, V> {
     private record ComponentPlan<K, V>(Map<V, BigInteger> firings,
             Map<K, BigInteger> missing,
             Map<K, BigInteger> requiredAvailable,
+            Map<K, BigInteger> minimumSeeds,
             Map<K, BigInteger> externalDemands,
             Map<K, BigInteger> surplus,
             List<ScheduleStep<K, V>> executionSchedule) {
     }
 
     private record SeedSchedule<K, V>(Map<K, BigInteger> missing,
-            Map<K, BigInteger> requiredAvailable,
+            Map<K, BigInteger> balance,
+            Map<K, BigInteger> minimumBalance,
             List<ScheduleStep<K, V>> executionSchedule) {
     }
 

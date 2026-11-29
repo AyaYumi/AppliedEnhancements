@@ -83,7 +83,7 @@ public final class AelisLegacyCycleRecovery {
                             step.firings().longValueExact(), inputs, step.selfReplenishingInputs()));
                 }
                 var seeds = new LinkedHashMap<AEKey, Long>();
-                for (var entry : plan.requiredAvailable().entrySet()) {
+                for (var entry : plan.minimumSeeds().entrySet()) {
                     if (protectedKeys.contains(entry.getKey())) seeds.put(entry.getKey(), entry.getValue().longValueExact());
                 }
                 var additions = policy == AelisCycleSeedPolicy.PRESERVE_MINIMUM

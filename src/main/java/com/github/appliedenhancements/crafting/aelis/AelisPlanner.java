@@ -970,15 +970,9 @@ public final class AelisPlanner {
         }
         for (var entry : plan.surplus().entrySet()) {
             checkInterrupted();
-            BigInteger unusedInitial = value(available, entry.getKey())
-                    .subtract(value(plan.requiredAvailable(), entry.getKey()));
-            BigInteger insert = entry.getValue().subtract(unusedInitial.max(BigInteger.ZERO));
-            if (insert.signum() > 0) {
-                attempt.insert(
-                        entry.getKey(),
-                        cycleProjection(insert, "cyclic_surplus_overflow"),
-                        Actionable.MODULATE);
-            }
+            attempt.insert(entry.getKey(),
+                    cycleProjection(entry.getValue(), "cyclic_surplus_overflow"),
+                    Actionable.MODULATE);
         }
         for (var entry : preserved.retainedSeeds().entrySet()) {
             checkInterrupted();
@@ -1230,17 +1224,9 @@ public final class AelisPlanner {
             }
             for (var entry : plan.surplus().entrySet()) {
                 checkInterrupted();
-                BigInteger unusedInitial = value(available, entry.getKey())
-                        .subtract(value(plan.requiredAvailable(), entry.getKey()));
-                BigInteger insert = entry.getValue()
-                        .subtract(unusedInitial.max(BigInteger.ZERO));
-                if (insert.signum() > 0) {
-                    attempt.insert(
-                            entry.getKey(),
-                            cycleProjection(
-                                    insert, "local_cyclic_surplus_overflow"),
-                            Actionable.MODULATE);
-                }
+                attempt.insert(entry.getKey(),
+                        cycleProjection(entry.getValue(), "local_cyclic_surplus_overflow"),
+                        Actionable.MODULATE);
             }
             for (var entry : preserved.retainedSeeds().entrySet()) {
                 checkInterrupted();
@@ -1449,7 +1435,7 @@ public final class AelisPlanner {
 
     private static AelisCycleExecutionPlan cycleExecutionPlan(
             List<AelisCyclicDemandSolver.ScheduleStep<AEKey, CompiledCandidate>> schedule,
-            Map<AEKey, BigInteger> requiredAvailable) throws Fallback, InterruptedException {
+            Map<AEKey, BigInteger> startupSeeds) throws Fallback, InterruptedException {
         if (schedule == null || schedule.isEmpty()) {
             return null;
         }
@@ -1473,7 +1459,7 @@ public final class AelisPlanner {
                     scheduled.selfReplenishingInputs()));
         }
         var minimumSeeds = new LinkedHashMap<AEKey, Long>();
-        for (var entry : requiredAvailable.entrySet()) {
+        for (var entry : startupSeeds.entrySet()) {
             checkInterrupted();
             if (protectedKeys.contains(entry.getKey())
                     && entry.getValue().signum() > 0) {
@@ -1523,7 +1509,7 @@ public final class AelisPlanner {
             }
             var plan = result.plan();
             executionPlan = cycleExecutionPlan(
-                    plan.executionSchedule(), plan.requiredAvailable());
+                    plan.executionSchedule(), plan.minimumSeeds());
             // No cyclic firings means there is no runtime seed floor to reserve.
             if (executionPlan == null
                     || Config.CYCLE_SEED_POLICY.get()
@@ -1575,7 +1561,7 @@ public final class AelisPlanner {
             }
             var plan = result.plan();
             executionPlan = cycleExecutionPlan(
-                    plan.executionSchedule(), plan.requiredAvailable());
+                    plan.executionSchedule(), plan.minimumSeeds());
             // No cyclic firings means there is no runtime seed floor to reserve.
             if (executionPlan == null
                     || Config.CYCLE_SEED_POLICY.get()
