@@ -2,14 +2,14 @@
 
 [中文文档](API_INTEGRATION_ZH.md)
 
-Exact CPU execution: see [EXACT_CRAFTING_API.md](EXACT_CRAFTING_API.md) for CPU-independent exact plans, output progress and persistence. Custom CPUs opt in through the public execution contracts.
+[Exact CPU execution](#exact-cpu-execution) · [Shared batch execution](#shared-batch-execution)
 
-The current `1.1.7` source defaults to AE2 `19.2.18` and retains
+The current `1.1.8` source defaults to AE2 `19.2.18` and retains
 the `[19.2.17,)` dependency range. Public API
 signatures use AE2 types; internal CPU display hooks are isolated compatibility
 implementation and require runtime verification after dependency changes.
 
-This guide is intended for NeoForge mod authors integrating with Applied Enhancements `1.1.7`. It covers dependency declarations, stable APIs, registration lifecycles, client/server boundaries, transactional requirements, and safe planner fallback behavior.
+This guide covers dependency declarations, public APIs, registration, and client and server integration for NeoForge mod authors.
 
 ## Compatibility baseline
 
@@ -17,11 +17,11 @@ This guide is intended for NeoForge mod authors integrating with Applied Enhance
 |---|---:|---|
 | Minecraft | `1.21.1` | Declared game range: `[1.21.1]` |
 | Java | `21` | Compilation and runtime target |
-| NeoForge | `21.1.220` | Build/runtime validation version; currently declared range: `[21.1.220,)` |
+| NeoForge | `21.1.248` | Development runtime. Declared range: `[21.1.220,)` |
 | Applied Energistics 2 | `19.2.18` | Declared range: `[19.2.17,)`; public signatures directly reference AE2 types |
-| Applied Enhancements | `1.1.7` | Version covered by this guide |
+| Applied Enhancements | `1.1.8` | Version covered by this guide |
 
-Version `1.1.7` continues to provide the public APIs introduced in `1.1.1`, including the shared extraction/ownership API `AelisBatchExecutionContext` and `AelisSmartDoublingApi` for native enabled-state queries. See [native smart doubling](#native-smart-doubling). Clients and servers use the same build; the internal payload protocol is `11`. Consumers of the new query need `1.1.1` or later at compile time and runtime.
+The shared extraction API `AelisBatchExecutionContext` and the [native smart doubling](#native-smart-doubling) query `AelisSmartDoublingApi` are available starting with `1.1.1`.
 
 BigInteger plans are submitted without a universal CPU capability precheck. A saturated long projection does not force `simulation()` or override the CPU's submission result. Server-side integrations should read exact quantities through `AelisExactCraftingPlanApi.read(plan)`; `AelisCycleExecutionApi.copyMetadata` preserves them. The legacy `isPreviewOnly` marker now only indicates a saturated projection. The standard long fields remain projections, so acceptance by an unadapted CPU does not establish exact BigInteger execution support.
 
@@ -61,7 +61,7 @@ The immutable snapshot exposes final output, bytes, crafted/missing/stored/infin
 
 When `Result.shouldFallback()` is true, `fallbackCategory()` supplies a stable `AelisFallbackReason` instead of requiring string parsing. Unknown details map to `OTHER`, errors to `INTERNAL_ERROR`, and success or branch failure to `NONE`. Both the AELIS and legacy MaxFast results expose this query; diagnostic text remains available.
 
-Disabling automatic AELIS leaves ordinary AE2 calculations native. Explicit planner API calls still enable the relevant extensions, and explicit exact service calls work independently of `enable_big_integer_planning`. Callers do not manage internal thread scopes. Existing service overloads and quantity getters remain available. The APIs described here are available starting with `1.1.1`; the current release is `1.1.7`.
+Disabling automatic AELIS leaves ordinary AE2 calculations native. Explicit planner API calls still enable the relevant extensions, and explicit exact service calls work independently of `enable_big_integer_planning`. Existing service overloads and quantity getters remain available.
 
 ## Development dependency
 
@@ -74,10 +74,10 @@ dependencies {
     compileOnly "org.appliedenergistics:appliedenergistics2:19.2.18"
 
     // Compile against the API without embedding this mod in your own JAR.
-    compileOnly files("libs/appliedenhancements-1.1.7.jar")
+    compileOnly files("libs/appliedenhancements-1.1.8.jar")
 
     // Add this only when the development run needs the integration at runtime.
-    runtimeOnly files("libs/appliedenhancements-1.1.7.jar")
+    runtimeOnly files("libs/appliedenhancements-1.1.8.jar")
 }
 ```
 
@@ -147,7 +147,7 @@ The main integration types are listed below; exact request and metadata types ar
 | Batch movement | Register server handlers during Common Setup; call `requestMove` on the client or `execute` on the server | There is no public result callback or future. Observe authoritative menu updates, or provide your own result protocol |
 | Infinite-cell item tag | Load server data-pack tags and query after tags are available | Minecraft synchronizes item tags. The Java marker interface is a local type capability, not a synchronization mechanism |
 
-Use the same Applied Enhancements release build on client and server for its networked features; identical version strings alone do not establish matching development builds. Version `1.1.7` uses internal payload protocol `11`. Built-in packets synchronize selected server feature settings, calculation progress, planner-path display, and bounded exact BigInteger crafted, missing, supplied totals and storage byte estimates, plus an on-demand bounded dependency graph of the current AELIS plan (at most 512 material nodes, 2048 edges and 512 KiB per graph packet). The graph is for UI display only; these plan packets do not include server-only exact pattern counts, third-party registrations or CPU execution state. Graph models, bridges and payloads are internal implementation details; this adds no stable graph API.
+Use the same Applied Enhancements build on the client and server. The internal payload protocol is `11`. Built-in packets synchronize feature settings, calculation progress, planner labels, exact material and storage totals, and an on-demand crafting graph of up to 512 material nodes, 2048 edges and 512 KiB. The graph serves the plan screen. Exact pattern counts, registrations and CPU execution state stay on the server.
 
 Registration APIs expose immutable snapshots but no unregister or replace operation. Do not register again on world load, screen opening, or every connection. Planner callbacks run in the calculation's context, possibly on worker threads; schedule UI or world work onto its owning thread.
 
@@ -352,8 +352,6 @@ Always use the returned plan: custom implementations may be wrapped. These metho
 
 ## 2. Cycle-aware CPU execution
 
-Batch CPU integrations also follow the [shared extraction transaction](BATCH_EXECUTION_API.md): one inventory view for initial and extra extraction, actual count and durable ownership confirmation.
-
 AE2's native CPU and AdvancedAE quantum CPUs are supported automatically. A custom `ICraftingCPU` that can receive AELIS cycle plans must implement `AelisCycleAwareCpu` and use the public runtime metadata:
 
 ```java
@@ -397,7 +395,7 @@ Make returned products available for subsequent cyclic dispatch, using `amountTo
 
 Planning derives the startup seed vector from the cycle dispatch schedule and counts stock consumed by downstream recipes in the job's ME inputs. Under `PRESERVE_MINIMUM`, the plan covers the requested output and retains the minimum startup vector. Keep the reserve in the CPU inventory until normal job cleanup returns it to ME storage, and deliver the full requested quantity.
 
-Advance the controller immediately before calling a provider that may return outputs synchronously. If the provider rejects or throws, restore the previous snapshot. This prevents synchronous output from being evaluated against a stale cycle step.
+Use the shared batch transaction below to register work before a provider can synchronously return its outputs.
 
 Do not implement only the marker interface. A CPU that advertises the capability but ignores ordering, protected inputs, final-output retention, or persistence can still deadlock.
 
@@ -417,8 +415,6 @@ External CPU integrations can perform normalization, guarded input access and pe
 | `Optional<AelisCycleRuntimeController> readRuntime(CompoundTag tag, HolderLookup.Provider registries)` | Restores supported runtime formats, including legacy v1. Empty indicates missing, invalid or unsupported state; do not silently resume a job that had saved cycle metadata as an ordinary order |
 
 Call `preparePlan` before constructing the CPU's task map; reading `getPlan` alone does not replace that map. A guarded inventory belongs to one extraction attempt and cannot be cached across pattern changes or runtime advancement. `dispatchedCrafts` does not advance the controller. A step with no protected inputs is valid, but this helper cannot infer its actual firing count; the host must provide a verified count bounded by `remainingCrafts()` before calling `patternDispatched`.
-
-The current native AE2 and AdvancedAE integrations share one protected inventory across the first extraction, batch expansion and rollback. `AelisBatchExecutionContext.beginDispatch` registers the actual accepted craft count; native provider hooks recognize the enclosing transaction and avoid advancing twice. Rejection restores the runtime ledger; confirm acceptance once material ownership transfers. Custom CPUs must use their actual batch count. An empty protected-input map does not imply a recipe has no ingredients.
 
 ```java
 plan = AelisCycleExecutionApi.preparePlan(plan);
@@ -445,6 +441,26 @@ if (jobTag.contains("cycleRuntime")) {
 ```
 
 For each insertion, retain the job's waiting-inventory reference before calling host code, because that code may finish the job. After a real insertion, report `max(0, min(offeredAmount, waitingBefore - waitingAfter))` to `recordReturned`; never report simulation results or count the same returned output twice. These helpers do not install CPU callbacks, submit jobs, or implement third-party virtual-output completion automatically.
+
+### Shared batch execution
+
+Use `AelisBatchExecutionContext.acquire(runtime, patternDefinition, source)` on independent CPUs. Native scheduling hooks use `acquire(patternDefinition, source)` to pick up the active runtime. Pass the job's controller for cycle protection or use a null runtime for ordinary inventory access.
+
+1. Skip the dispatch if `inventory()` is null. Use `maximumCrafts()` as a scheduling bound and check actual stock, capacity and permissions. Use the same inventory view for the first extraction, additional inputs and refunds. Acquiring it again can reset the available cycle budget. `hasCycleProtection()` identifies inventory that must pass through cycle guards, including infinite inputs.
+2. Open `beginDispatch(actualInputs, actualCrafts)` before transferring materials. It checks the count, phase and protected inputs. Zero-input patterns may pass an empty array with a verified positive craft count. `beginProviderDispatch` shares an enclosing transaction when the runtime, pattern and input array match. Pass the same input holders.
+3. Call `accepted()` immediately after the provider takes durable ownership. API providers can call `acceptCurrentDispatch()` at that point. Close the dispatch in all cases. Closing an unaccepted dispatch restores the cycle ledger, and the CPU refunds finite inputs it still owns through the original view. Closing a nested handle leaves rollback to its owner. Preserve acceptance if the provider reports an error after taking ownership.
+
+Keep extraction, acceptance, returned-output callbacks and closing on the scheduling thread. The context is valid for one attempt. Record each actual returned output, including byproducts, once.
+
+### Exact CPU execution
+
+Read the full task ledger from `AelisExactCraftingPlanApi.getPatternTimes(plan)` and replace the plan's projected task counts with it. Call `getExactCyclicCraftAmounts(plan)` on `AelisCycleExecutionApi` to read cyclic production separately from total crafted output. These maps and the quantities returned by `read(plan)` are immutable.
+
+- Store remaining tasks and final deliveries as `BigInteger`. Dispatch bounded `long` windows with room for owned stock and in-flight output, and deduct only accepted batches. Keep every item and fluid byproduct in the real output ledger.
+- Use `AelisExactOutputProgress.delivered(actualAmount)` for real final-output settlement. Persist `remaining()` as a decimal string and restore it as a `BigInteger`. Persist durable pattern definitions and resolve them when reading the job. If restoration fails, reject or cancel the job while preserving materials. Infinite inputs represent virtual supply and produce no physical refunds.
+- Expose remaining final output through `AelisExactCraftingCpu.aelis$getRemainingOutput()`. For CPU status, `aelis$getPendingOutputs()` sums each pattern's unissued count times its output amounts. Use the active-output ledger for work already dispatched and awaiting return. The pending-output map is optional for the host display.
+
+An external planner can call `AelisExactCraftingPlanApi.attachExecutionMetadata(plan, output, tasks, infiniteInputs)`. Use the returned plan. A non-positive or null output, a null map or invalid entries leave the original metadata intact. Exact task counts replace the ledger in full, including when wrapping or scaling patterns. Use [native smart doubling](#native-smart-doubling) to avoid applying a second multiplier. Use `AelisCycleExecutionApi.copyMetadata(source, target)` when replacing a plan with equivalent work.
 
 ## 3. Infinite storage markers
 

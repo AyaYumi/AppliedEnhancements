@@ -2,11 +2,13 @@
 
 [English documentation](API_INTEGRATION.md)
 
-当前 `1.1.7` 源码默认使用 AE2 `19.2.18`，声明 `[19.2.17,)` 依赖范围，
+[大整数 CPU 执行](#大整数-cpu-执行) · [共享投料事务](#共享投料事务)
+
+当前 `1.1.8` 源码默认使用 AE2 `19.2.18`，声明 `[19.2.17,)` 依赖范围，
 公开 API 使用 AE2 类型；CPU 显示内部钩子属于
 独立兼容实现，依赖更新后仍需实际运行验证。
 
-本文面向希望接入 Applied Enhancements `1.1.7` 的 NeoForge 模组作者，涵盖依赖声明、稳定 API、注册生命周期、客户端/服务端边界和失败回退要求。
+本文面向 NeoForge 模组作者，涵盖依赖声明、公开 API、注册以及客户端和服务端接入。
 
 ## 兼容基线
 
@@ -14,11 +16,11 @@
 |---|---:|---|
 | Minecraft | `1.21.1` | 声明的游戏范围：`[1.21.1]` |
 | Java | `21` | 编译与运行目标 |
-| NeoForge | `21.1.220` | 构建与运行验证版本；当前声明范围：`[21.1.220,)` |
+| NeoForge | `21.1.248` | 开发运行环境，声明范围 `[21.1.220,)` |
 | Applied Energistics 2 | `19.2.18` | 声明范围：`[19.2.17,)`；公共接口直接引用 AE2 类型 |
-| Applied Enhancements | `1.1.7` | 本文档对应版本 |
+| Applied Enhancements | `1.1.8` | 本文档对应版本 |
 
-`1.1.7` 延续 `1.1.1` 引入的公开接口，包括 `AelisBatchExecutionContext` 共享投料事务和 `AelisSmartDoublingApi` 原生倍增状态查询，详见[原生智能倍增](#原生智能倍增)。客户端与服务端使用同一构建，内部载荷协议为 `11`。使用新增查询时，编译和运行最低版本为 `1.1.1`。
+`AelisBatchExecutionContext` 共享投料事务和 `AelisSmartDoublingApi` [原生智能倍增](#原生智能倍增)查询自 `1.1.1` 起提供。
 
 BigInteger 计划不做统一 CPU 能力预检。long 投影饱和不会强制 `simulation()`，也不会改写 CPU 的提交结果。服务端接入方应通过 `AelisExactCraftingPlanApi.read(plan)` 读取精确数量；`AelisCycleExecutionApi.copyMetadata` 会保留这些字段。旧名 `isPreviewOnly` 现在只表示投影发生饱和。标准 long 字段仍是投影，未适配 CPU 接受订单不代表已支持完整 BigInteger 执行。
 
@@ -58,7 +60,7 @@ AelisExecutionRequirement requirement = metadata.executionRequirement();
 
 当 `Result.shouldFallback()` 为 true 时，通过 `fallbackCategory()` 获取稳定的 `AelisFallbackReason`，无需解析字符串。未知原因返回 `OTHER`，异常返回 `INTERNAL_ERROR`，成功或分支失败返回 `NONE`。AELIS 和旧 MaxFast 结果均提供此查询，原始诊断文本继续保留。
 
-关闭自动 AELIS 时普通 AE2 计算保持原生行为；显式规划 API 调用仍启用对应扩展，显式精确服务不再受 `enable_big_integer_planning` 阻止。调用者无需管理内部线程作用域。旧服务重载和数量查询方法继续保留。本文接口最低版本为 `1.1.1`；当前文档对应 `1.1.7`。
+关闭自动 AELIS 时普通 AE2 计算沿用原生规划。显式规划 API 调用启用对应扩展，显式精确服务独立于 `enable_big_integer_planning`。已有服务重载和数量查询方法继续可用。
 
 ## 开发环境依赖
 
@@ -70,10 +72,10 @@ dependencies {
     compileOnly "org.appliedenergistics:appliedenergistics2:19.2.18"
 
     // 仅用于编译，不要把 Applied Enhancements 打入自己的 JAR。
-    compileOnly files("libs/appliedenhancements-1.1.7.jar")
+    compileOnly files("libs/appliedenhancements-1.1.8.jar")
 
     // 只有需要在开发运行环境中联调时才添加。
-    runtimeOnly files("libs/appliedenhancements-1.1.7.jar")
+    runtimeOnly files("libs/appliedenhancements-1.1.8.jar")
 }
 ```
 
@@ -143,7 +145,7 @@ if (ModList.get().isLoaded("appliedenhancements")) {
 | 批量移动 | Common Setup 注册服务端处理器；客户端调用 `requestMove`，服务端可调用 `execute` | 公共 API 没有结果回调或 Future；以服务端菜单更新为准，或由接入方增加结果协议 |
 | 无限磁盘物品标签 | 服务端数据包加载物品标签，在标签可用后查询 | Minecraft 同步物品标签。Java 标记接口仅表示本地类型能力，不是同步机制 |
 
-使用网络功能时，客户端与服务端应安装同一 Applied Enhancements 发行构建；开发包只有版本字符串相同并不能保证内容一致。`1.1.7` 的内部载荷协议为 `11`。内置网络同步部分服务端功能配置、计算进度、规划路径显示及有界的精确 BigInteger 待合成、缺失、库存供应总量和存储字节估计，并按需同步当前 AELIS 计划的有界依赖图（最多 512 个材料节点、2048 条边，每个图数据包最多 512 KiB）。该图仅用于 UI 展示；这些计划数据包不包含仅服务端使用的精确样板次数、第三方注册表或 CPU 执行状态。图模型、桥接和载荷均属于内部实现，不构成新增的稳定图 API。
+客户端和服务端使用同一 Applied Enhancements 构建，内部载荷协议为 `11`。内置载荷同步功能配置、计算进度、规划来源、精确材料与存储数量，并按需传输合成图。合成图用于计划界面，每包最多包含 512 个材料节点、2048 条边，大小上限 512 KiB。精确样板次数、注册表和 CPU 执行状态留在服务端。
 
 注册 API 提供不可修改的快照，但没有注销或替换操作。不要在每次读档、打开界面或连接服务器时重复注册。规划回调在计算上下文中运行，可能位于工作线程；访问界面或世界时，应切换到对应所属线程。
 
@@ -324,8 +326,6 @@ replacement = AelisCycleExecutionApi.copyMetadata(plan, replacement);
 
 ## 2. 循环感知 CPU 执行
 
-批量接入须同时遵循 [共享投料事务](BATCH_EXECUTION_API.md)，尤其是首份抽料与额外抽料使用同一视图、真实次数与材料所有权确认。
-
 AE2 原生 CPU 和 AdvancedAE 量子 CPU 已自动支持。需要接收 AELIS 循环计划的自定义 `ICraftingCPU` 必须实现 `AelisCycleAwareCpu`，并读取公共运行时元数据：
 
 ```java
@@ -369,7 +369,7 @@ if (cyclePlan != null) {
 
 规划器按循环派发顺序计算启动种子量，并将下游配方消耗的库存计入订单的 ME 取料量。使用 `PRESERVE_MINIMUM` 时，计划会满足完整的下单产物并保留最小启动种子量。CPU 应按请求量交付产物，并将预留的种子留在内部库存，待订单结束后由正常清理流程回存 ME。
 
-对于可能在 `pushPattern` 内同步返回产物的 Provider，应在调用前暂时推进控制器；调用拒绝或抛出异常时恢复之前的快照，避免同步产物按过期的循环步骤判断。
+使用下方的共享投料事务，在 Provider 可能同步返回产物之前登记派发工作。
 
 不能只实现标记接口。忽略执行顺序、受保护输入、最终产物暂存或状态持久化的 CPU 仍可能卡死。
 
@@ -389,8 +389,6 @@ if (cyclePlan != null) {
 | `Optional<AelisCycleRuntimeController> readRuntime(CompoundTag tag, HolderLookup.Provider registries)` | 恢复支持的运行时格式，包括旧 v1。空值表示状态缺失、无效或版本不支持；原本保存了循环元数据的订单不能静默当普通订单继续运行 |
 
 应在构造 CPU 任务表之前调用 `preparePlan`；仅调用 `getPlan` 不会替换该任务表。受保护库存只属于本次提取尝试，不能跨样板或跨运行时推进缓存复用。`dispatchedCrafts` 本身不推进控制器。没有受保护输入的步骤是合法的，但该辅助方法无法推导其实际执行次数；宿主必须自己确定次数，将其限制在 `remainingCrafts()` 内，再调用 `patternDispatched`。
-
-本版原生 AE2 与 AdvancedAE 接入让首份抽料、批量扩展和回滚共享同一份循环保护库存视图。使用 `AelisBatchExecutionContext.beginDispatch` 登记真实次数，原生 Provider 钩子识别已有事务，避免重复推进。拒收恢复运行账本；已转移材料所有权后须确认接受。独立 CPU 应读取实际批量次数，不能将受保护输入表为空解释为样板没有原料。
 
 ```java
 plan = AelisCycleExecutionApi.preparePlan(plan);
@@ -417,6 +415,26 @@ if (jobTag.contains("cycleRuntime")) {
 ```
 
 每次插入前保留该订单待返回库存的引用，因为宿主插入代码可能直接结束订单。真实插入后，将 `max(0, min(offeredAmount, waitingBefore - waitingAfter))` 交给 `recordReturned`，不要登记模拟插入或重复登记同一返回量。这些辅助方法不自动安装 CPU 回调、提交订单或实现第三方虚拟产物结算。
+
+### 共享投料事务
+
+独立 CPU 调用 `AelisBatchExecutionContext.acquire(runtime, patternDefinition, source)`。原生调度钩子用 `acquire(patternDefinition, source)` 读取当前运行时。循环订单传入自己的控制器，普通库存访问可传 null。
+
+1. `inventory()` 为 null 时跳过派发。用 `maximumCrafts()` 限定本次次数，并检查实际材料、容量和权限。首份抽料、追加抽料和退款使用同一视图，重新获取可能重置循环预算。`hasCycleProtection()` 表示包括无限输入在内的材料仍须经过循环保护。
+2. 交付材料前用 `beginDispatch(actualInputs, actualCrafts)` 打开事务，校验真实次数、阶段和受保护输入。零输入样板可用空数组，并提供已确认的正数次数。`beginProviderDispatch` 在运行时、样板和输入数组相同时复用外层事务，因此嵌套调用应传入原容器。
+3. Provider 持久接收材料后立即调用 `accepted()`，通过 API 交付的 Provider 可在该时刻调用 `acceptCurrentDispatch()`。每条路径都应关闭事务。未接受的事务关闭时恢复循环账本，CPU 用原视图退回仍持有的有限实物。关闭内层句柄由外层事务决定是否回滚。Provider 接收材料后即使报告异常，也应保留已接受状态。
+
+在同一调度线程完成抽料、确认、返回产物回调与关闭。事务只用于当次派发。实际返回的产物和副产物各登记一次。
+
+### 大整数 CPU 执行
+
+通过 `AelisExactCraftingPlanApi.getPatternTimes(plan)` 读取完整任务账本，替换计划的 long 投影。用 `AelisCycleExecutionApi.getExactCyclicCraftAmounts(plan)` 单独读取循环产量。这些映射及 `read(plan)` 返回的数量均为只读。
+
+- 剩余样板次数和最终交付量用 `BigInteger` 记录。每次在 long 范围内派发，并为 CPU 已有库存和在途产物预留空间。按实际接受的次数扣账，保存物品和流体副产物。
+- 使用 `AelisExactOutputProgress.delivered(actualAmount)` 结算实际交付。以十进制字符串保存 `remaining()`，加载时还原为 `BigInteger`。存档保存可重新绑定的样板定义，恢复失败时安全拒绝或取消订单并保全材料。无限输入是虚拟供应，不能作为实物退款。
+- `AelisExactCraftingCpu.aelis$getRemainingOutput()` 提供精确剩余交付量。CPU 状态页的 `aelis$getPendingOutputs()` 按未派发的样板次数与单次产量逐物品汇总，已经派发但尚未回收的产物计入在途账本。宿主可使用默认空映射显示原生状态。
+
+外部规划器可调用 `AelisExactCraftingPlanApi.attachExecutionMetadata(plan, output, tasks, infiniteInputs)` 并使用返回计划。产量为空或非正数、映射为空引用或条目无效时，保留原计划。精确样板次数是完整替换值，包含包装和倍增后的实际账本。使用[原生智能倍增](#原生智能倍增)查询避免重复应用倍率。等价替换计划时使用 `AelisCycleExecutionApi.copyMetadata(source, target)`。
 
 ## 3. 无限存储标记
 
@@ -762,6 +780,3 @@ KubeJS 仅支持通过物品标签标记无限磁盘。以下能力没有 KubeJS
 - [ ] `PatternQuickMoveSession` 在关闭界面时清除。
 - [ ] 网络物品菜单的自定义服务端动作重新验证所有客户端字段。
 - [ ] 已在 AE2 `19.2.17` 和目标整合包中完成客户端与服务端验证。
-## 大整数执行扩展
-
-CPU 的通用大整数计划、交付账本和存档接入见 [EXACT_CRAFTING_API.md](EXACT_CRAFTING_API.md)。CPU 自行实现精确数量派发、回滚和持久化。

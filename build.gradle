@@ -222,8 +222,7 @@ tasks.named('jar', Jar).configure {
     reproducibleFileOrder = true
     from('LICENSE')
     from('docs') {
-        include 'API_INTEGRATION.md', 'API_INTEGRATION_ZH.md', 'BATCH_EXECUTION_API.md',
-                'EXACT_CRAFTING_API.md'
+        include 'API_INTEGRATION.md', 'API_INTEGRATION_ZH.md'
         into 'docs'
     }
 }

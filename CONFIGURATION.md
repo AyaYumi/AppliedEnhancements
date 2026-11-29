@@ -2,7 +2,7 @@
 
 Minecraft 1.21.1 / NeoForge.
 
-Applied Enhancements **1.1.7** generates `config/appliedenhancements-common.toml`
+Applied Enhancements **1.1.8** generates `config/appliedenhancements-common.toml`
 in the active instance. Edit existing sections and restart both sides.
 API integration: [English](docs/API_INTEGRATION.md) · [中文](docs/API_INTEGRATION_ZH.md)
 
@@ -90,10 +90,10 @@ Old split/pre-AELIS options migrate to the current functional sections with back
 Old numeric order settings migrate to the three-state mode. Customized settings
 remain preserved when saving nested configuration through Configured.
 
-The diagnostics compatibility setting defaults off. Applied Enhancements emits
-no planning traces or startup configuration dumps. Repeated faults are limited
-to one message per category per minute, with separate rolling budgets of eight
-warnings and four errors per minute across all machines. Category history is
+The diagnostics compatibility setting defaults off. Recoverable warnings report
+the exception in one line. Faults are limited to one message per category per
+minute, with separate rolling budgets of eight warnings and four errors per
+minute across all machines. Category history is
 bounded at 128 entries per severity; excess categories share an overflow window.
 Warnings do not consume the error budget. Logging does not alter rejection,
 retry, cancellation or material ownership.
@@ -123,6 +123,6 @@ AELIS 的详细阶段和实际进度受 `crafting.enable_progress_display` 控�
 查看完整汇总。调整布局和节点位置不会改变配方或合成执行。
 
 无限元件通过标签、运行标记或明确兼容来源识别；普通大容量元件不会因数字很大
-被视为无限。修改已有节后重启，旧配置迁移会保存备份。诊断选项仅供兼容联动读取，
-本模组不输出规划追踪或启动配置详情。同类故障每分钟最多记录一次；所有机器共用
-每分钟最多 8 条警告、4 条错误的独立滚动限额，警告不占用错误额度。
+被视为无限。修改已有节后重启，旧配置迁移会保存备份。诊断选项供兼容联动读取。
+可恢复的警告使用单行异常摘要，同类故障每分钟最多记录一次。所有机器共用每分钟
+最多 8 条警告、4 条错误的独立滚动限额。

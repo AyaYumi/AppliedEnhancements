@@ -6,7 +6,7 @@
 
 [中文](README_ZH.md) · [API documentation](docs/API_INTEGRATION.md) · [Configuration](CONFIGURATION.md)
 
-Applied Enhancements **1.1.7** enhances AE2 crafting, storage access and pattern
+Applied Enhancements **1.1.8** enhances AE2 crafting, storage access and pattern
 terminals for Minecraft 1.21.1 / NeoForge. It provides exact planning, cycle-aware
 CPU execution, shared batch extraction/ownership transactions and terminal tools.
 
@@ -34,7 +34,7 @@ JEI 19.70.0.469 itself requires NeoForge 21.1.238+. ExtendedAE, AE2WTLib,
 AdvancedAE, Data Energistics and other integrations remain optional. New addon
 versions need runtime verification when they change internal hooks.
 
-Build `build/libs/appliedenhancements-1.1.7.jar` and install the same build on
+Build `build/libs/appliedenhancements-1.1.8.jar` and install the same build on
 client and server. Internal network protocol is 11, replacing protocol 10 in 1.1.3;
 update both sides together. Addons use the separate public API; this mod is not
 embedded in their JARs.
@@ -88,7 +88,6 @@ Finite long counts and large disks are not themselves infinite supply.
 ## Developer API
 
 [English integration](docs/API_INTEGRATION.md) · [中文接入](docs/API_INTEGRATION_ZH.md)
-· [Exact plans](docs/EXACT_CRAFTING_API.md) · [Batch transactions](docs/BATCH_EXECUTION_API.md)
 
 Public packages are `com.appliedenhancements.api` and `api.client`. Use compileOnly
 with a matching separate JAR. Acquire live state on the server thread; wait for

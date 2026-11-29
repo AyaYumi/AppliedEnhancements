@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
+import org.slf4j.helpers.MessageFormatter;
 
 /** Keeps repeated crafting and compatibility failures from flooding logs. */
 public final class AelisPlanningLog {
@@ -17,9 +18,14 @@ public final class AelisPlanningLog {
 
     private AelisPlanningLog() {}
 
-    /** Actual compatibility defects remain warnings, but automatic retry loops cannot spam them. */
+    /** Summarizes recoverable failures that can recur in a scheduling or UI loop. */
     public static void warning(String category, String message, Object... arguments) {
-        if (AppliedEnhancements.LOGGER.isWarnEnabled() && WARNINGS.permit(category)) {
+        if (!AppliedEnhancements.LOGGER.isWarnEnabled() || !WARNINGS.permit(category)) return;
+        if (arguments.length > 0 && arguments[arguments.length - 1] instanceof Throwable failure) {
+            var formatted = MessageFormatter.arrayFormat(message, arguments);
+            String cause = failure.toString().replace('\r', ' ').replace('\n', ' ');
+            AppliedEnhancements.LOGGER.warn("{} ({})", formatted.getMessage(), cause);
+        } else {
             AppliedEnhancements.LOGGER.warn(message, arguments);
         }
     }
