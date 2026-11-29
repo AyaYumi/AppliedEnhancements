@@ -54,6 +54,7 @@ public abstract class AelisCraftingCalculationMixin {
 
     @Shadow @Final private long requestedAmount;
     @Shadow @Final private CalculationStrategy strategy;
+    @Shadow @Final private CraftingTreeNode tree;
 
     @Shadow
     public abstract AEKey getOutput();
@@ -318,8 +319,11 @@ public abstract class AelisCraftingCalculationMixin {
     private CraftingPlan appliedenhancements$exactAttempt(boolean simulation, long amount,
             Operation<CraftingPlan> original) throws InterruptedException {
         var request = ExactRequestScope.current();
-        if (request == null) return original.call(simulation, amount);
-        try (var scope = new ExactRequestScope(request.attempt(amount, requestedAmount))) {
+        if (request == null && (appliedenhancements$submittedExactAmount == null || amount != requestedAmount)) {
+            return original.call(simulation, amount);
+        }
+        try (var scope = request != null ? new ExactRequestScope(request.attempt(amount, requestedAmount))
+                : ExactRequestScope.submitted(tree, appliedenhancements$submittedExactAmount)) {
             return original.call(simulation, amount);
         }
     }
@@ -422,8 +426,9 @@ public abstract class AelisCraftingCalculationMixin {
     private void molecularmanipulator$attachCalculationPath(
             boolean simulation, long amount,
             CallbackInfoReturnable<CraftingPlan> callback) {
-        if (!CraftingPlannerIntervention.enabled()
-                || molecularmanipulator$calculationPath != AelisCalculationPath.AELIS) return;
+        var submitted = ExactRequestScope.appliedSubmission();
+        if (submitted == null && (!CraftingPlannerIntervention.enabled()
+                || molecularmanipulator$calculationPath != AelisCalculationPath.AELIS)) return;
         var plan = callback.getReturnValue();
         if ((Object) plan instanceof AelisCalculationPathCarrier carrier) {
             // An external API caller may already have attached the actual path.
@@ -431,7 +436,7 @@ public abstract class AelisCraftingCalculationMixin {
                 carrier.molecularmanipulator$setCalculationPath(AelisCalculationPath.AELIS);
             }
         }
-        var exact = ExactRequestScope.current();
+        var exact = submitted != null ? submitted : ExactRequestScope.current();
         if (exact != null && plan != null && plan.finalOutput().amount() == exact.projection()
                 && (Object) plan instanceof AelisBigIntegerCraftAmountsCarrier carrier) {
             carrier.appliedenhancements$setBigIntegerFinalAmount(exact.amount());

@@ -93,6 +93,8 @@ Future<ICraftingPlan> pending = AelisExactCraftingService.begin(
 
 关闭 `crafting.aelis.enable_automatic_planner` 后，普通 AE2 请求保持原生规划；第三方主动调用 `AelisCraftingPlanner.tryExecute` 或 `AelisExactCraftingService.begin` 仍可使用对应扩展。显式精确服务不再受 `crafting.aelis.enable_big_integer_planning` 阻止。调用方无需自行管理线程作用域。
 
+对于超过 `Long.MAX_VALUE` 的终端订单，`tryExecute` 在收到 AE2 合成计算的根节点和原始数量投影时读取完整 `BigInteger`。精确数量随成功生成的 AELIS 计划返回。关闭自动规划时，AE2 原生请求按宿主的 `long` 数量计算。
+
 `AelisCraftingPlanner.Result` 和兼容入口 `MaxFastCraftingPlanner.Result` 新增 `fallbackCategory()`，返回 `AelisFallbackReason`。先用 `shouldFallback()` 判断是否需要回退，再按分类处理；成功或分支失败返回 `NONE`，异常返回 `INTERNAL_ERROR`，未知原因返回 `OTHER`。原有 `fallbackReason()` 字符串保留用于诊断，调用方无需解析其文本。
 
 旧的 `AelisExactCraftingPlanApi.requiresExactExecution(plan)` 保持原有判断范围。新接入应使用 `executionRequirement(plan)`，以覆盖累计产量、无限输入和投影状态。

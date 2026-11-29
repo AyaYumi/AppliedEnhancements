@@ -8,6 +8,7 @@ import appeng.crafting.CraftingTreeProcess;
 import appeng.crafting.inv.CraftingSimulationState;
 import com.appliedenhancements.Config;
 import com.appliedenhancements.runtime.CraftingPlannerIntervention;
+import com.appliedenhancements.runtime.ExactRequestScope;
 import com.github.appliedenhancements.crafting.aelis.AelisPlanner;
 import com.github.appliedenhancements.integration.ae2.AelisCraftingTreeNodeBridge;
 import com.github.appliedenhancements.integration.ae2.AelisCraftingTreeProcessBridge;
@@ -186,8 +187,12 @@ final class AelisCraftingPlannerImpl implements AelisCraftingPlanner {
             long requestedAmount,
             boolean simulation,
             KeyCounter missingItems) throws InterruptedException {
-        try (var scope = CraftingPlannerIntervention.openPlanning()) {
-            return tryExecuteScoped(root, inventory, requestedAmount, simulation, missingItems);
+        var submitted = ExactRequestScope.matchingSubmission(root, requestedAmount);
+        try (var scope = CraftingPlannerIntervention.openPlanning();
+                var exact = submitted == null ? null : new ExactRequestScope(submitted.request())) {
+            var result = tryExecuteScoped(root, inventory, requestedAmount, simulation, missingItems);
+            if (submitted != null && result.applied()) submitted.markApplied();
+            return result;
         }
     }
 

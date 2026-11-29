@@ -315,6 +315,8 @@ and server builds aligned.
 
 Successful API planning preserves the `AELIS` source label for both ordinary and cyclic plans, including when automatic integration is disabled.
 
+For terminal orders above `Long.MAX_VALUE`, pass the AE2 calculation root and the current attempt's `long` amount to `tryExecute`. The call matching the original request uses the terminal's full `BigInteger` quantity. A successful plan carries the exact output, material quantities, and byte estimate. Native fallback and reduced AE2 attempts use the amount supplied by the host for that attempt.
+
 When the requested output is also a cycle's startup seed, the solver may borrow only the proven missing startup amount from stock hidden by AE2's output-ignore operation. The borrowed amount is recorded as real plan input and must be returned in addition to the requested new output under both `PRESERVE_MINIMUM` and `MAX_THROUGHPUT`. Ordinary recipes still ignore existing output stock. Rejected branches and unsuccessful attempts restore borrowed inventory and extraction accounting; missing real seeds or other materials still prevent submission.
 
 Direct API calls can produce cyclic plans, preserve seeds, and submit to supported CPUs while automatic integration is disabled. Use the overload accepting `ICraftingService` when recursion-hidden candidates must be recovered:
