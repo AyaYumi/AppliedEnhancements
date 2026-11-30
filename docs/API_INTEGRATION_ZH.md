@@ -4,7 +4,7 @@
 
 [大整数 CPU 执行](#大整数-cpu-执行) · [共享投料事务](#共享投料事务)
 
-当前 `1.1.8` 源码默认使用 AE2 `19.2.18`，声明 `[19.2.17,)` 依赖范围，
+当前 `1.1.9` 源码默认使用 AE2 `19.2.18`，声明 `[19.2.17,)` 依赖范围，
 公开 API 使用 AE2 类型；CPU 显示内部钩子属于
 独立兼容实现，依赖更新后仍需实际运行验证。
 
@@ -18,7 +18,7 @@
 | Java | `21` | 编译与运行目标 |
 | NeoForge | `21.1.248` | 开发运行环境，声明范围 `[21.1.220,)` |
 | Applied Energistics 2 | `19.2.18` | 声明范围：`[19.2.17,)`；公共接口直接引用 AE2 类型 |
-| Applied Enhancements | `1.1.8` | 本文档对应版本 |
+| Applied Enhancements | `1.1.9` | 本文档对应版本 |
 
 `AelisBatchExecutionContext` 共享投料事务和 `AelisSmartDoublingApi` [原生智能倍增](#原生智能倍增)查询自 `1.1.1` 起提供。
 
@@ -72,10 +72,10 @@ dependencies {
     compileOnly "org.appliedenergistics:appliedenergistics2:19.2.18"
 
     // 仅用于编译，不要把 Applied Enhancements 打入自己的 JAR。
-    compileOnly files("libs/appliedenhancements-1.1.8.jar")
+    compileOnly files("libs/appliedenhancements-1.1.9.jar")
 
     // 只有需要在开发运行环境中联调时才添加。
-    runtimeOnly files("libs/appliedenhancements-1.1.8.jar")
+    runtimeOnly files("libs/appliedenhancements-1.1.9.jar")
 }
 ```
 

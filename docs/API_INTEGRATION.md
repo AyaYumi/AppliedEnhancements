@@ -4,7 +4,7 @@
 
 [Exact CPU execution](#exact-cpu-execution) · [Shared batch execution](#shared-batch-execution)
 
-The current `1.1.8` source defaults to AE2 `19.2.18` and retains
+The current `1.1.9` source defaults to AE2 `19.2.18` and retains
 the `[19.2.17,)` dependency range. Public API
 signatures use AE2 types; internal CPU display hooks are isolated compatibility
 implementation and require runtime verification after dependency changes.
@@ -19,7 +19,7 @@ This guide covers dependency declarations, public APIs, registration, and client
 | Java | `21` | Compilation and runtime target |
 | NeoForge | `21.1.248` | Development runtime. Declared range: `[21.1.220,)` |
 | Applied Energistics 2 | `19.2.18` | Declared range: `[19.2.17,)`; public signatures directly reference AE2 types |
-| Applied Enhancements | `1.1.8` | Version covered by this guide |
+| Applied Enhancements | `1.1.9` | Version covered by this guide |
 
 The shared extraction API `AelisBatchExecutionContext` and the [native smart doubling](#native-smart-doubling) query `AelisSmartDoublingApi` are available starting with `1.1.1`.
 
@@ -74,10 +74,10 @@ dependencies {
     compileOnly "org.appliedenergistics:appliedenergistics2:19.2.18"
 
     // Compile against the API without embedding this mod in your own JAR.
-    compileOnly files("libs/appliedenhancements-1.1.8.jar")
+    compileOnly files("libs/appliedenhancements-1.1.9.jar")
 
     // Add this only when the development run needs the integration at runtime.
-    runtimeOnly files("libs/appliedenhancements-1.1.8.jar")
+    runtimeOnly files("libs/appliedenhancements-1.1.9.jar")
 }
 ```
 
