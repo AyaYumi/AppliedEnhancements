@@ -57,6 +57,35 @@ class AelisCycleDispatchTest {
     }
 
     @Test
+    void fuelRecipeCanSpendSurplusFromASeedThatWillGrowBeforeItsLaterUse() {
+        var runtime = AelisCycleRuntimeController.withCyclePhase(new AelisCycleExecutionPlan(List.of(
+                new AelisCycleExecutionPlan.Step(pattern, 2, Map.of(seed, 1L), Set.of(seed)),
+                new AelisCycleExecutionPlan.Step(nextPattern, 1, Map.of(seed, 4L), Set.of())),
+                Map.of(seed, 1L), Set.of(seed), AelisCycleSeedPolicy.PRESERVE_MINIMUM,
+                new AelisCycleExecutionPlan.Phase(Set.of(ordinaryPattern), Map.of(
+                        pattern, Map.of(seed, 3L), nextPattern, Map.of(external, 1L)))));
+        var inventory = new ListCraftingInventory(ignored -> {});
+        inventory.insert(seed, 2, Actionable.MODULATE);
+        var fuelRecipe = AelisCycleDispatch.inventory(runtime, ordinaryPattern, inventory);
+        assertEquals(1L, fuelRecipe.extract(seed, 2, Actionable.MODULATE));
+        assertEquals(0L, fuelRecipe.extract(seed, 1, Actionable.SIMULATE));
+        inventory.insert(external, 2, Actionable.MODULATE);
+        for (int i = 0; i < 2; i++) {
+            var growth = AelisCycleDispatch.inventory(runtime, pattern, inventory);
+            assertEquals(1, growth.extract(seed, 1, Actionable.MODULATE));
+            assertEquals(1, growth.extract(external, 1, Actionable.MODULATE));
+            runtime.patternDispatched(pattern, 1);
+            inventory.insert(seed, 3, Actionable.MODULATE);
+            runtime.recordReturned(seed, 3);
+        }
+        assertEquals(5L, runtime.requiredRetainedAmount(seed));
+        assertEquals(5L, inventory.list.get(seed));
+        var last = AelisCycleDispatch.inventory(runtime, nextPattern, inventory);
+        assertEquals(4L, last.extract(seed, 4, Actionable.MODULATE));
+        assertEquals(1L, inventory.list.get(seed));
+    }
+
+    @Test
     void ordinaryConsumptionPreservesSeedFloorAfterCycleCompletes() {
         var runtime = runtime();
         runtime.patternDispatched(pattern, 3);

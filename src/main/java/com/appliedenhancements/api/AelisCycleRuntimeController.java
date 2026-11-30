@@ -17,6 +17,10 @@ public final class AelisCycleRuntimeController {
     private int stepIndex;
     private BigInteger remainingCrafts;
 
+    int stepIndex() {
+        return stepIndex;
+    }
+
     /**
      * Preserves the original API behavior for CPUs that do not report returned outputs.
      * Use {@link #withCyclePhase(AelisCycleExecutionPlan)} for the complete phase protocol.
@@ -193,6 +197,19 @@ public final class AelisCycleRuntimeController {
         }
     }
 
+    /** Undo only this push. Real returns during a rejected push can settle earlier work. */
+    void rejectDispatch(int previousStep, BigInteger previousRemaining, long crafts) {
+        stepIndex = previousStep;
+        remainingCrafts = previousRemaining;
+        if (plan.phase() != null) {
+            var pattern = plan.steps().get(previousStep).patternDefinition();
+            var count = BigInteger.valueOf(crafts);
+            for (var output : plan.phase().outputsPerPattern().get(pattern).entrySet()) {
+                recordReturned(output.getKey(), BigInteger.valueOf(output.getValue()).multiply(count));
+            }
+        }
+    }
+
     /** Records the decrease in outstanding output after a real CPU insertion settles it. */
     public void recordReturned(AEKey key, long accepted) {
         recordReturned(key, BigInteger.valueOf(accepted));
@@ -213,11 +230,15 @@ public final class AelisCycleRuntimeController {
 
     public long requiredRetainedAmount(AEKey key) {
         Objects.requireNonNull(key, "key");
+        if (!plan.protectedKeys().contains(key)) return 0;
         long required = plan.seedPolicy() == AelisCycleSeedPolicy.PRESERVE_MINIMUM
                 ? plan.minimumSeeds().getOrDefault(key, 0L)
                 : 0;
         if (isComplete()) {
             return required;
+        }
+        if (plan.phase() != null) {
+            return Math.max(required, requiredBeforeSteps(key, required));
         }
         for (int index = stepIndex; index < plan.steps().size(); index++) {
             AelisCycleExecutionPlan.Step step = plan.steps().get(index);
@@ -234,6 +255,24 @@ public final class AelisCycleRuntimeController {
         return required;
     }
 
+    private long requiredBeforeSteps(AEKey key, long seedFloor) {
+        var required = BigInteger.valueOf(seedFloor);
+        for (int index = plan.steps().size() - 1; index >= stepIndex; index--) {
+            var step = plan.steps().get(index);
+            long input = step.inputsPerCraft().getOrDefault(key, 0L);
+            long output = plan.phase().outputsPerPattern().get(step.patternDefinition()).getOrDefault(key, 0L);
+            if (input == 0 && output == 0) continue;
+
+            BigInteger crafts = index == stepIndex ? remainingCrafts : step.exactCrafts();
+            var netUsed = BigInteger.valueOf(input - output).multiply(crafts);
+            // A growing batch needs its first input. A shrinking batch must still be able to
+            // start its last firing before receiving that firing's output.
+            var startup = input > output ? netUsed.add(BigInteger.valueOf(output)) : BigInteger.valueOf(input);
+            required = startup.max(required.add(netUsed));
+        }
+        return project(required);
+    }
+
     public long maximumConsumableAmount(AEKey key, long currentlyStored) {
         if (currentlyStored < 0) {
             throw new IllegalArgumentException("Stored cycle amount must be non-negative");
@@ -248,17 +287,28 @@ public final class AelisCycleRuntimeController {
                     "Incoming and stored cycle amounts must be non-negative");
         }
         Objects.requireNonNull(key, "key");
+        if (!plan.protectedKeys().contains(key)) return 0;
         long remainingInputs = 0;
+        long seedFloor = plan.seedPolicy() == AelisCycleSeedPolicy.PRESERVE_MINIMUM
+                ? plan.minimumSeeds().getOrDefault(key, 0L) : 0;
+        // The final consumption can come after the last recipe that replenishes this seed.
+        long unreplenishedSeed = plan.phase() == null ? 0 : seedFloor;
         for (int index = stepIndex; index < plan.steps().size(); index++) {
             var step = plan.steps().get(index);
             BigInteger crafts = index == stepIndex ? remainingCrafts : step.exactCrafts();
-            remainingInputs = SaturatingLongMath.add(remainingInputs,
-                    project(BigInteger.valueOf(
-                            step.inputsPerCraft().getOrDefault(key, 0L)).multiply(crafts)));
+            Long input = step.inputsPerCraft().get(key);
+            if (input != null) {
+                remainingInputs = SaturatingLongMath.add(remainingInputs, project(BigInteger.valueOf(input).multiply(crafts)));
+            }
+            if (unreplenishedSeed > 0) {
+                Long output = plan.phase().outputsPerPattern().get(step.patternDefinition()).get(key);
+                if (output != null) {
+                    unreplenishedSeed -= Math.min(unreplenishedSeed, project(BigInteger.valueOf(output).multiply(crafts)));
+                }
+            }
         }
-        long seedFloor = plan.seedPolicy() == AelisCycleSeedPolicy.PRESERVE_MINIMUM
-                ? plan.minimumSeeds().getOrDefault(key, 0L) : 0;
-        long deficit = Math.max(0, Math.max(seedFloor, remainingInputs) - currentlyStored);
+        long required = Math.max(seedFloor, SaturatingLongMath.add(remainingInputs, unreplenishedSeed));
+        long deficit = Math.max(0, required - currentlyStored);
         return Math.min(incomingAmount, deficit);
     }
 
@@ -266,7 +316,7 @@ public final class AelisCycleRuntimeController {
         return new State(stepIndex, remainingCrafts, pendingOutputs);
     }
 
-    /** Restores a rejected dispatch in place so its shared extraction view remains valid. */
+    /** Restores a saved snapshot in place, including its pending outputs. */
     public void restore(State state) {
         var validated = new AelisCycleRuntimeController(plan, state, true);
         stepIndex = validated.stepIndex;

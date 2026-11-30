@@ -5,6 +5,7 @@ import appeng.api.stacks.KeyCounter;
 import appeng.crafting.inv.ICraftingInventory;
 import com.appliedenhancements.runtime.AelisCycleDispatch;
 import com.appliedenhancements.runtime.AelisCycleDispatchScope;
+import java.math.BigInteger;
 import java.util.Objects;
 
 /**
@@ -49,7 +50,7 @@ public final class AelisBatchExecutionContext {
      * Validate and register the actual batch before handing materials to a provider,
      * including providers that commit through an API instead of pushPattern.
      * Call accepted() only once material ownership has transferred. Closing a rejected
-     * dispatch restores progress and the pending-output ledger.
+     * dispatch withdraws its expected production while preserving returns for earlier work.
      */
     public Dispatch beginDispatch(KeyCounter[] inputs, long crafts) {
         if (crafts <= 0 || crafts > maximumCrafts) {
@@ -103,7 +104,9 @@ public final class AelisBatchExecutionContext {
         private final AelisCycleRuntimeController runtime;
         private final AEKey pattern;
         private final KeyCounter[] inputs;
-        private final AelisCycleRuntimeController.State before;
+        private final int previousStep;
+        private final BigInteger previousRemaining;
+        private final long crafts;
         private final Dispatch previous;
         private final Dispatch owner;
         private boolean accepted;
@@ -114,7 +117,8 @@ public final class AelisBatchExecutionContext {
         }
 
         private Dispatch(Dispatch owner) {
-            runtime = null; pattern = null; inputs = null; before = null; previous = null;
+            runtime = null; pattern = null; inputs = null; previous = null;
+            previousStep = 0; previousRemaining = null; crafts = 0;
             this.owner = owner;
         }
 
@@ -123,7 +127,9 @@ public final class AelisBatchExecutionContext {
             this.pattern = pattern;
             this.inputs = inputs;
             owner = null;
-            before = runtime.snapshot();
+            previousStep = runtime.stepIndex();
+            previousRemaining = runtime.exactRemainingCrafts();
+            this.crafts = crafts;
             previous = DISPATCH.get();
             runtime.patternDispatched(pattern, crafts);
             DISPATCH.set(this);
@@ -140,7 +146,7 @@ public final class AelisBatchExecutionContext {
             closed = true;
             if (runtime == null) return;
             try {
-                if (!accepted) runtime.restore(before);
+                if (!accepted) runtime.rejectDispatch(previousStep, previousRemaining, crafts);
             } finally {
                 if (previous == null) DISPATCH.remove();
                 else DISPATCH.set(previous);

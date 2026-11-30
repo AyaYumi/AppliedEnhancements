@@ -4,6 +4,7 @@ import appeng.api.crafting.IPatternDetails;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.crafting.CraftBranchFailure;
+import appeng.crafting.CraftingCalculation;
 import appeng.crafting.CraftingTreeNode;
 import appeng.crafting.CraftingTreeProcess;
 import appeng.crafting.execution.InputTemplate;
@@ -19,6 +20,10 @@ import java.util.ArrayList;
 
 @Mixin(value = CraftingTreeNode.class, remap = false)
 public interface AelisCraftingTreeNodeAccessor extends AelisCraftingTreeNodeBridge {
+    @Override
+    @Accessor("job")
+    CraftingCalculation molecularmanipulator$getJob();
+
     @Override
     @Accessor("what")
     AEKey molecularmanipulator$getWhat();

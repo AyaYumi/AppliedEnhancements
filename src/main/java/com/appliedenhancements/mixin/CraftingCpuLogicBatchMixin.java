@@ -16,6 +16,8 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import com.appliedenhancements.runtime.MolecularBalancedBatchScope;
 import com.appliedenhancements.api.AelisCycleExecutionApi;
 import com.appliedenhancements.api.AelisBatchExecutionContext;
@@ -24,6 +26,7 @@ import com.appliedenhancements.runtime.AelisCycleDispatchScope;
 import com.appliedenhancements.runtime.AelisCycleRuntimePreparation;
 import com.appliedenhancements.runtime.DataEnergisticsOrderCompletion;
 import com.appliedenhancements.runtime.CraftingAmountProjection;
+import com.appliedenhancements.runtime.NativeCpuReturnReservation;
 
 import appeng.api.config.Actionable;
 import appeng.api.crafting.IPatternDetails;
@@ -140,7 +143,9 @@ public abstract class CraftingCpuLogicBatchMixin {
             target = "Lappeng/api/networking/crafting/ICraftingProvider;pushPattern(Lappeng/api/crafting/IPatternDetails;[Lappeng/api/stacks/KeyCounter;)Z"))
     private boolean appliedenhancements$openProviderBatch(ICraftingProvider provider,
             IPatternDetails details, KeyCounter[] inputHolder, Operation<Boolean> original,
-            @Local(ordinal = 0) KeyCounter expectedOutputs) {
+            @Local(ordinal = 0) KeyCounter expectedOutputs,
+            @Local(ordinal = 1) KeyCounter expectedContainers,
+            @Share("earlyReturns") LocalRef<KeyCounter> earlyReturns) {
         var scopes = APPLIEDENHANCEMENTS_BATCH_SCOPES.get();
         if (!scopes.isEmpty()) {
             scopes.peek().beginIfNeeded(provider, inputHolder);
@@ -158,7 +163,20 @@ public abstract class CraftingCpuLogicBatchMixin {
             return false;
         }
         try (dispatch) {
-            boolean pushed = original.call(provider, details, inputHolder);
+            boolean pushed;
+            if (appliedenhancements$cycleRuntime != null && completionJob != null) {
+                var waiting = ((ExecutingCraftingJobCycleAccessor) completionJob).appliedenhancements$getWaitingFor().list;
+                var reserved = NativeCpuReturnReservation.reserve(waiting, expectedOutputs, expectedContainers);
+                if (reserved == null) return false;
+                try {
+                    pushed = original.call(provider, details, inputHolder);
+                } finally {
+                    earlyReturns.set(NativeCpuReturnReservation.release(waiting, reserved));
+                }
+            } else {
+                earlyReturns.set(null);
+                pushed = original.call(provider, details, inputHolder);
+            }
             if (pushed) {
                 dispatch.accepted();
                 if (job == completionJob && virtualCompletion != null) {
@@ -167,6 +185,19 @@ public abstract class CraftingCpuLogicBatchMixin {
             }
             return pushed;
         }
+    }
+
+    @WrapOperation(method = "executeCrafting", at = @At(value = "INVOKE",
+            target = "Lappeng/crafting/inv/ListCraftingInventory;insert(Lappeng/api/stacks/AEKey;JLappeng/api/config/Actionable;)V"))
+    private void appliedenhancements$postOutstandingReturns(ListCraftingInventory waiting, AEKey key,
+            long amount, Actionable mode, Operation<Void> original,
+            @Share("earlyReturns") LocalRef<KeyCounter> earlyReturns) {
+        var settled = earlyReturns.get();
+        if (settled != null) {
+            amount = NativeCpuReturnReservation.remainingToPost(settled, key, amount);
+            if (amount == 0) return;
+        }
+        original.call(waiting, key, amount, mode);
     }
 
     @WrapOperation(method = "executeCrafting", require = 0, at = @At(value = "INVOKE",
@@ -187,7 +218,7 @@ public abstract class CraftingCpuLogicBatchMixin {
                 details, guarded, level, expectedOutputs, expectedContainerItems);
         if (extracted != null
                 && job != null
-                && !appliedenhancements$canTrackExpectedOutputs(
+                && !NativeCpuReturnReservation.fits(
                         ((ExecutingCraftingJobCycleAccessor) job)
                                 .appliedenhancements$getWaitingFor().list,
                         expectedOutputs,
@@ -196,31 +227,6 @@ public abstract class CraftingCpuLogicBatchMixin {
             return null;
         }
         return extracted;
-    }
-
-    @Unique
-    private static boolean appliedenhancements$canTrackExpectedOutputs(
-            KeyCounter waitingFor, KeyCounter outputs, KeyCounter containers) {
-        var additions = new KeyCounter();
-        for (var entry : outputs) {
-            additions.set(entry.getKey(), entry.getLongValue());
-        }
-        for (var entry : containers) {
-            long current = additions.get(entry.getKey());
-            if (current < 0 || entry.getLongValue() < 0
-                    || current > Long.MAX_VALUE - entry.getLongValue()) {
-                return false;
-            }
-            additions.set(entry.getKey(), current + entry.getLongValue());
-        }
-        for (var entry : additions) {
-            long current = waitingFor.get(entry.getKey());
-            if (current < 0 || entry.getLongValue() < 0
-                    || current > Long.MAX_VALUE - entry.getLongValue()) {
-                return false;
-            }
-        }
-        return true;
     }
 
     @Inject(method = "getPendingOutputs", at = @At("HEAD"), cancellable = true)

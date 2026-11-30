@@ -264,6 +264,10 @@ public final class AelisPlanner {
             PauseCheckpoint pauseCheckpoint, ProgressSink progressSink)
             throws Fallback, CraftBranchFailure, InterruptedException {
         var inventory = new ChildCraftingSimulationState(parent);
+        if (graph.restoredTreeNodes > 0) {
+            // AE2 adds the original tree's node bytes after request() completes.
+            ExactCraftingBytes.addBytes(inventory, BigInteger.valueOf(graph.restoredTreeNodes).shiftLeft(3));
+        }
         var cyclicMissing = new KeyCounter();
         try {
             if (tryExecuteGlobalCyclicPlan(
@@ -658,6 +662,11 @@ public final class AelisPlanner {
         }
         for (LocalCyclicRegion local : graph.cyclicRegions) {
             checkInterrupted();
+            for (GraphConsumableInput input : local.restoredInputs.values()) {
+                checkInterrupted();
+                if (input.substituteInput || !validateSparseConsumableTemplates(
+                        graph.nodes.get(input.childIndex), input.child, parent, pauseCheckpoint)) return null;
+            }
             for (var variants : local.model.variants().values()) {
                 checkInterrupted();
                 for (var variant : variants) {
@@ -730,6 +739,7 @@ public final class AelisPlanner {
                 continue;
             }
             if (node.compiledCandidates.isEmpty()) {
+                if (!node.terminal) return null; // Emitters and native boundaries need ordinary execution.
                 continue;
             }
             if (node.emitter || node.barrier
@@ -1094,7 +1104,6 @@ public final class AelisPlanner {
             }
 
             var externalRequests = new ArrayList<ExternalCyclicRequest>();
-            var rawExternalRequests = new ArrayList<RawExternalCyclicRequest>();
             var externalDemands = new LinkedHashMap<AEKey, BigInteger>();
             for (var entry : plan.firings().entrySet()) {
                 checkInterrupted();
@@ -1141,7 +1150,7 @@ public final class AelisPlanner {
                             child.key, externalItems,
                             BigInteger::add);
                     externalRequests.add(new ExternalCyclicRequest(
-                            consumable, childRequests));
+                            consumable, childRequests, false));
                 }
                 for (RawCycleInput rawInput : candidate.rawCycleInputs) {
                     checkInterrupted();
@@ -1165,8 +1174,9 @@ public final class AelisPlanner {
                     externalDemands.merge(
                             rawInput.key, externalItems,
                             BigInteger::add);
-                    rawExternalRequests.add(new RawExternalCyclicRequest(
-                            rawInput, inputRequests));
+                    GraphConsumableInput restored = local.restoredInputs.get(rawInput);
+                    if (restored == null) throw new Fallback("local_cyclic_external_branch_unavailable");
+                    externalRequests.add(new ExternalCyclicRequest(restored, inputRequests, true));
                 }
             }
             if (!externalDemands.equals(plan.externalDemands())) {
@@ -1179,31 +1189,17 @@ public final class AelisPlanner {
             }
             for (ExternalCyclicRequest external : externalRequests) {
                 checkInterrupted();
-                executeTransactionalNode(
-                        graph, external.input.childIndex, attempt,
-                        external.requests, rootRequestedAmount, simulation,
-                        attemptMissing, pauseCheckpoint, progressSink,
-                        -1, null, external.input, false);
-            }
-            for (RawExternalCyclicRequest external : rawExternalRequests) {
-                checkInterrupted();
-                RawCycleInput input = external.input;
-                BigInteger requested = cycleProduct(
-                        input.amount, external.requests,
-                        "local_cyclic_raw_external_extract_overflow");
-                ExactCraftingBytes.addStackBytes(attempt, input.key, requested);
-                if (com.appliedenhancements.storage.InfiniteStorageSupport.consume(attempt, input.key, requested)) {
-                    continue;
-                }
-                long extracted = attempt.extract(
-                        input.key, cycleProjection(requested, "local_cyclic_raw_external_extract_overflow"), Actionable.MODULATE);
-                BigInteger shortage = requested.subtract(BigInteger.valueOf(extracted));
-                if (shortage.signum() > 0) {
-                    if (!simulation) {
-                        return false;
-                    }
-                    addSaturated(attemptMissing, input.key, cycleProjection(shortage, "local_cyclic_raw_missing_overflow"));
-                    recordBigIntegerMissing(attempt, input.key, shortage);
+                // Restored processes have the original ancestry but are outside candidateRoot's child list.
+                var restoredRoot = external.restored ? (CraftingTreeNode) external.input.child : null;
+                var restoredStates = restoredRoot == null ? null : snapshotPossibleStates(restoredRoot);
+                try {
+                    executeTransactionalNode(
+                            graph, external.input.childIndex, attempt,
+                            external.requests, rootRequestedAmount, simulation,
+                            attemptMissing, pauseCheckpoint, progressSink,
+                            -1, null, external.input, false);
+                } finally {
+                    if (restoredRoot != null) restorePossibleStates(restoredRoot, restoredStates);
                 }
             }
             for (var entry : plan.firings().entrySet()) {
@@ -5478,7 +5474,7 @@ public final class AelisPlanner {
 
     private static List<LocalCyclicRegion> assignLocalCyclicRegions(
             List<Node> nodes, ICraftingService craftingService, Compiler compiler)
-            throws Fallback, InterruptedException {
+            throws Fallback, ContextSplit, InterruptedException {
         var models = new LinkedHashMap<AEKey,
                 AelisCyclicRegionDetector.KeyModel<AEKey, CompiledCandidate>>();
         var canonicalCandidates = new LinkedHashMap<AEKey, List<CompiledCandidate>>();
@@ -5557,12 +5553,86 @@ public final class AelisPlanner {
             }
         }
         if (!regionsByKey.isEmpty()) {
+            bindRestoredCycleInputs(models, terminalNodes, regionsByKey, craftingService, compiler);
+            compiler.inspectPendingNodes(); // Compile new ordinary subtrees before assigning them to regions.
             for (Node node : nodes) {
                 compiler.checkBudget();
                 node.localCyclicRegion = regionsByKey.get(node.key);
             }
         }
         return List.copyOf(assignedRegions);
+    }
+
+    /** Attach the ordinary inputs of restored patterns to the same tree context AE2 would have built. */
+    private static void bindRestoredCycleInputs(
+            Map<AEKey, AelisCyclicRegionDetector.KeyModel<AEKey, CompiledCandidate>> models,
+            Map<AEKey, Node> terminals, Map<AEKey, LocalCyclicRegion> regions,
+            ICraftingService service, Compiler compiler) throws Fallback, InterruptedException {
+        record Owner(AEKey key, CraftingTreeNode occurrence, RecipeContext context) {}
+        var pending = new ArrayDeque<Owner>();
+        var visited = new HashSet<AEKey>();
+        for (Node node : terminals.values()) {
+            compiler.checkBudget();
+            if (hasRestoredVariants(models.get(node.key))) {
+                pending.addLast(new Owner(node.key, node.occurrences.getFirst(),
+                        node.occurrenceContexts.getFirst()));
+                visited.add(node.key);
+            }
+        }
+        while (!pending.isEmpty()) {
+            compiler.checkBudget();
+            Owner owner = pending.removeFirst();
+            var region = regions.get(owner.key());
+            var childContext = owner.context().extend(owner.key());
+            for (var variant : models.get(owner.key()).variants()) {
+                var candidate = variant.id();
+                List<CraftingTreeNode> children = null;
+                for (int slot = 0; slot < candidate.rawCycleInputs.size(); slot++) {
+                    compiler.checkBudget();
+                    var raw = candidate.rawCycleInputs.get(slot);
+                    boolean external = raw.childIndex < 0 && region != null && !region.model.keys().contains(raw.key);
+                    boolean follow = !visited.contains(raw.key) && hasRestoredVariants(models.get(raw.key));
+                    if (!external && !follow) continue;
+                    if (children == null) {
+                        var process = ((AelisCraftingTreeNodeBridge) owner.occurrence())
+                                .molecularmanipulator$restoreProcess(service, candidate.details);
+                        // AE2's child map preserves input slot order.
+                        children = List.copyOf(((AelisCraftingTreeProcessBridge) process)
+                                .molecularmanipulator$getChildNodes().keySet());
+                        if (children.size() != candidate.rawCycleInputs.size()) {
+                            throw new Fallback("cyclic_input_layout");
+                        }
+                        compiler.restoredTreeNodes = saturatedAdd(compiler.restoredTreeNodes, children.size());
+                    }
+                    var child = children.get(slot);
+                    var bridge = (AelisCraftingTreeNodeBridge) child;
+                    AEKey selected = bridge.molecularmanipulator$getWhat();
+                    if (!sameInputSemantics(raw.input, bridge.molecularmanipulator$getParentInput())
+                            || raw.amount != bridge.molecularmanipulator$getAmount()
+                            || !raw.input.isValid(selected, raw.level)
+                            || raw.input.getRemainingKey(selected) != null) {
+                        throw new Fallback("cyclic_input_template");
+                    }
+                    if (external) {
+                        int index = compiler.intern(child, childContext);
+                        compiler.restoredRoots.add(child);
+                        compiler.nodes.get(index).reachable = true;
+                        region.restoredInputs.put(raw, new GraphConsumableInput(raw.input, bridge,
+                                index, raw.multiplier, !raw.key.equals(selected), false));
+                    }
+                    if (follow && raw.key.equals(selected)) {
+                        visited.add(raw.key);
+                        pending.addLast(new Owner(raw.key, child, childContext));
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean hasRestoredVariants(
+            AelisCyclicRegionDetector.KeyModel<AEKey, CompiledCandidate> model) {
+        return model != null && !model.variants().isEmpty()
+                && model.variants().getFirst().id().sourceProcess == null;
     }
 
     private static CycleKeyModel buildCycleKeyModel(List<Node> nodes, Node node, Compiler compiler)
@@ -5731,7 +5801,7 @@ public final class AelisPlanner {
                     Node child = exactNodes.get(
                             new NodeKey(exact.what(), exact.amount()));
                     int boundChildIndex = -1;
-                    if (child != null && !child.occurrences.isEmpty()) {
+                    if (child != null && !child.terminal && !child.occurrences.isEmpty()) {
                         var childBridge = (AelisCraftingTreeNodeBridge)
                                 child.occurrences.getFirst();
                         var consumable = new GraphConsumableInput(
@@ -5957,7 +6027,9 @@ public final class AelisPlanner {
         private long mergedOccurrences;
         private long pausedNanos;
         private int orderedChoiceCount;
-        private int rawCycleNodes;
+        private final Set<AEKey> rawOnlyKeys = new HashSet<>();
+        private final List<CraftingTreeNode> restoredRoots = new ArrayList<>();
+        private long restoredTreeNodes;
         private boolean hasSubstituteInputs;
         private boolean hasReusableInputs;
 
@@ -5976,6 +6048,55 @@ public final class AelisPlanner {
                 throws Fallback, ContextSplit, InterruptedException {
             int rootIndex = intern(root, RecipeContext.ROOT);
             nodes.get(rootIndex).reachable = true;
+            inspectPendingNodes();
+            var cyclicRegions = assignLocalCyclicRegions(nodes, craftingService, this);
+
+            validateFixedRemainderIsolation();
+            validateReusableGraphConflicts();
+            validateQuantityFeedbackIsolation();
+
+            int[] topologicalOrder = buildTopologicalOrder();
+            long logicalNodeCount = countLogicalNodes(rootIndex, topologicalOrder);
+            int barrierCount = 0;
+
+            // The single AELIS policy keeps compatible nodes in the fast
+            // graph and relies on local runtime barriers for unsupported work.
+
+            for (Node node : nodes) {
+                if (node.reachable && node.barrier) {
+                    barrierCount++;
+                    // Default barrier nodes to hybrid if not already marked for full fallback
+                    if (node.executionMode == ExecutionMode.PURE_FAST) {
+                        node.executionMode = ExecutionMode.HYBRID_BARRIER;
+                    }
+                }
+            }
+            var graph = new Graph(List.copyOf(nodes), topologicalOrder, rootIndex,
+                    logicalNodeCount, mergedOccurrences, barrierCount, orderedChoiceCount,
+                    !contextSplitKeys.isEmpty()
+                            || !crossAmountContextSensitiveKeys.isEmpty(),
+                    hasSubstituteInputs, hasReusableInputs, craftingService, cyclicRegions);
+            // AE2's root.getNodeCount() only visits attached processes. Include descendants
+            // built by compilation under the restored inputs, including ordered alternatives.
+            for (int i = 0; i < restoredRoots.size(); i++) {
+                checkBudget();
+                var bridge = (AelisCraftingTreeNodeBridge) restoredRoots.get(i);
+                var processes = bridge.molecularmanipulator$getProcesses();
+                if (processes == null) continue;
+                for (var process : processes) {
+                    checkBudget();
+                    var children = ((AelisCraftingTreeProcessBridge) process).molecularmanipulator$getChildNodes();
+                    restoredTreeNodes = saturatedAdd(restoredTreeNodes, children.size());
+                    restoredRoots.addAll(children.keySet());
+                }
+            }
+            graph.restoredTreeNodes = restoredTreeNodes;
+            prepareGlobalCyclicModel(graph, this::checkBudget);
+            checkBudget();
+            return graph;
+        }
+
+        private void inspectPendingNodes() throws Fallback, ContextSplit, InterruptedException {
             // Interning a later branch may add another recursion context to a
             // node that was already inspected. Drain dirty nodes to a fixed
             // point so every merged occurrence and its descendants are proven
@@ -5999,36 +6120,6 @@ public final class AelisPlanner {
                     }
                 }
             }
-
-            validateFixedRemainderIsolation();
-            validateReusableGraphConflicts();
-            validateQuantityFeedbackIsolation();
-
-            int[] topologicalOrder = buildTopologicalOrder();
-            long logicalNodeCount = countLogicalNodes(rootIndex, topologicalOrder);
-            int barrierCount = 0;
-
-            // The single AELIS policy keeps compatible nodes in the fast
-            // graph and relies on local runtime barriers for unsupported work.
-
-            for (Node node : nodes) {
-                if (node.reachable && node.barrier) {
-                    barrierCount++;
-                    // Default barrier nodes to hybrid if not already marked for full fallback
-                    if (node.executionMode == ExecutionMode.PURE_FAST) {
-                        node.executionMode = ExecutionMode.HYBRID_BARRIER;
-                    }
-                }
-            }
-            var cyclicRegions = assignLocalCyclicRegions(nodes, craftingService, this);
-            var graph = new Graph(List.copyOf(nodes), topologicalOrder, rootIndex,
-                    logicalNodeCount, mergedOccurrences, barrierCount, orderedChoiceCount,
-                    !contextSplitKeys.isEmpty()
-                            || !crossAmountContextSensitiveKeys.isEmpty(),
-                    hasSubstituteInputs, hasReusableInputs, craftingService, cyclicRegions);
-            prepareGlobalCyclicModel(graph, this::checkBudget);
-            checkBudget();
-            return graph;
         }
 
         /** Reject feedback through any input subtree before delaying container returns. */
@@ -6324,7 +6415,8 @@ public final class AelisPlanner {
                 }
                 return existing;
             }
-            if (nodes.size() >= maxNodes) {
+            rawOnlyKeys.remove(key);
+            if (nodes.size() >= maxNodes - rawOnlyKeys.size()) {
                 throw new Fallback("node_limit");
             }
 
@@ -7117,8 +7209,9 @@ public final class AelisPlanner {
         }
 
         private void countRawCycleKey(Set<AEKey> analyzedKeys, AEKey key) throws Fallback {
-            if (analyzedKeys.add(key) && ++rawCycleNodes > maxNodes - nodes.size()) {
-                throw new Fallback("node_limit");
+            if (analyzedKeys.add(key)) {
+                rawOnlyKeys.add(key);
+                if (rawOnlyKeys.size() > maxNodes - nodes.size()) throw new Fallback("node_limit");
             }
         }
 
@@ -7588,7 +7681,12 @@ public final class AelisPlanner {
 
     private record LocalCyclicRegion(
             AelisCyclicRegionDetector.Region<AEKey, CompiledCandidate> model,
-            AelisCyclicDemandSolver.Model<AEKey, CompiledCandidate> solver) {
+            AelisCyclicDemandSolver.Model<AEKey, CompiledCandidate> solver,
+            Map<RawCycleInput, GraphConsumableInput> restoredInputs) {
+        LocalCyclicRegion(AelisCyclicRegionDetector.Region<AEKey, CompiledCandidate> model,
+                AelisCyclicDemandSolver.Model<AEKey, CompiledCandidate> solver) {
+            this(model, solver, new IdentityHashMap<>());
+        }
     }
 
     private record GlobalCyclicModel(
@@ -7601,11 +7699,7 @@ public final class AelisPlanner {
     }
 
     private record ExternalCyclicRequest(
-            GraphConsumableInput input, BigInteger requests) {
-    }
-
-    private record RawExternalCyclicRequest(
-            RawCycleInput input, BigInteger requests) {
+            GraphConsumableInput input, BigInteger requests, boolean restored) {
     }
 
     private record CandidateProgressCheck(boolean noProgress) {
@@ -7642,6 +7736,7 @@ public final class AelisPlanner {
         // Owned by one calculation session. Inventory and live pattern checks are never cached.
         private boolean cyclicModelPrepared;
         private GlobalCyclicModel cyclicModel;
+        private long restoredTreeNodes;
 
         private Graph(List<Node> nodes, int[] topologicalOrder, int rootIndex,
                 long logicalNodeCount, long mergedOccurrences, int barrierCount,

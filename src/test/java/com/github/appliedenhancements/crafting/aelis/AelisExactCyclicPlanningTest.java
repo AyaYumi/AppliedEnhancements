@@ -3,14 +3,24 @@ package com.github.appliedenhancements.crafting.aelis;
 import static org.junit.jupiter.api.Assertions.*;
 
 import appeng.api.crafting.IPatternDetails;
+import appeng.api.networking.crafting.ICraftingService;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
+import appeng.api.stacks.KeyCounter;
+import appeng.crafting.CraftingCalculation;
+import appeng.crafting.CraftingTreeNode;
+import appeng.crafting.CraftingTreeProcess;
+import appeng.crafting.execution.InputTemplate;
+import appeng.crafting.inv.CraftingSimulationState;
+import appeng.crafting.inv.ICraftingInventory;
 import com.appliedenhancements.Config;
 import com.appliedenhancements.api.AelisCycleExecutionPlan;
 import com.appliedenhancements.api.AelisCycleRuntimeController;
 import com.appliedenhancements.api.AelisCycleSeedPolicy;
 import com.appliedenhancements.runtime.AelisCycleExecutionNbt;
+import com.github.appliedenhancements.integration.ae2.AelisCraftingTreeNodeBridge;
+import com.github.appliedenhancements.integration.ae2.AelisCraftingTreeProcessBridge;
 import com.electronwill.nightconfig.core.CommentedConfig;
 import com.electronwill.nightconfig.core.concurrent.SynchronizedConfig;
 import com.electronwill.nightconfig.toml.TomlFormat;
@@ -25,11 +35,13 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.neoforged.fml.config.IConfigSpec;
 import net.neoforged.fml.config.ModConfig;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import sun.misc.Unsafe;
 
 class AelisExactCyclicPlanningTest {
     @BeforeAll static void bootstrap() throws Exception {
@@ -139,6 +151,186 @@ class AelisExactCyclicPlanningTest {
             assertEquals(Map.of(seed, 1L), runtimePlan.minimumSeeds());
             assertEquals(Long.MAX_VALUE, runtimePlan.steps().getFirst().crafts());
         }
+    }
+
+    @Test void recursionHiddenConsumablePlansItsChainAndReportsOnlyTheRawShortfall() throws Exception {
+        loadConfig(AelisCycleSeedPolicy.PRESERVE_MINIMUM);
+        var tree = new HiddenConsumableTree();
+        var stock = Map.<AEKey, BigInteger>of(tree.diamond, BigInteger.ONE, tree.powder, BigInteger.valueOf(3),
+                tree.rod, BigInteger.ONE, tree.raw, BigInteger.valueOf(5));
+        var plan = tree.plan(stock);
+        assertEquals(Map.of(tree.raw, BigInteger.valueOf(39)), plan.missing());
+        // 67 rod crafts supply 134 powder. The third stocked powder can stay in ME.
+        assertEquals(Map.of(tree.diamond, BigInteger.ONE, tree.powder, BigInteger.TWO,
+                tree.rod, BigInteger.ONE, tree.raw, BigInteger.valueOf(5)), plan.requiredAvailable());
+        assertEquals(BigInteger.valueOf(136), plan.demands().get(tree.powder));
+        assertFalse(plan.surplus().containsKey(tree.powder));
+        assertEquals(Map.of(tree.diamond, BigInteger.ONE), plan.minimumSeeds());
+        assertEquals(Map.of(tree.order, 17L, tree.diamond, 34L, tree.shard, 17L,
+                tree.powder, 67L, tree.rod, 22L), tree.crafts(plan));
+        for (var step : plan.executionSchedule()) {
+            assertTrue(Set.of(tree.diamond, tree.shard).contains(tree.product(step.id())));
+        }
+        var enough = new HashMap<>(stock);
+        enough.put(tree.raw, BigInteger.valueOf(44));
+        assertTrue(tree.plan(enough).missing().isEmpty());
+    }
+
+    @Test void stockedRecursionHiddenConsumableSkipsItsEntireSupplyChain() throws Exception {
+        loadConfig(AelisCycleSeedPolicy.PRESERVE_MINIMUM);
+        var tree = new HiddenConsumableTree();
+        var stock = Map.<AEKey, BigInteger>of(tree.diamond, BigInteger.ONE, tree.powder, BigInteger.valueOf(136));
+        var plan = tree.plan(stock);
+        assertTrue(plan.missing().isEmpty());
+        assertEquals(stock, plan.requiredAvailable());
+        assertEquals(Map.of(tree.order, 17L, tree.diamond, 34L, tree.shard, 17L), tree.crafts(plan));
+    }
+
+    @Test void craftingTheConsumableStillRequiresARealStartupSeed() throws Exception {
+        loadConfig(AelisCycleSeedPolicy.PRESERVE_MINIMUM);
+        var tree = new HiddenConsumableTree();
+        var plan = tree.plan(Map.of(tree.raw, BigInteger.valueOf(46)));
+        assertEquals(1, plan.missing().size());
+        var missing = plan.missing().entrySet().iterator().next();
+        assertTrue(Set.of(tree.diamond, tree.shard).contains(missing.getKey()));
+        assertEquals(BigInteger.ONE, missing.getValue());
+        assertEquals(68L, tree.crafts(plan).get(tree.powder));
+    }
+
+    /** An actual compiler input with one deliberately pruned process. Only the Mixin bridges are test doubles. */
+    private static final class HiddenConsumableTree {
+        final AEItemKey order = AEItemKey.of(Items.GOLD_INGOT), diamond = AEItemKey.of(Items.DIAMOND),
+                shard = AEItemKey.of(Items.AMETHYST_SHARD), powder = AEItemKey.of(Items.BLAZE_POWDER),
+                rod = AEItemKey.of(Items.BLAZE_ROD), raw = AEItemKey.of(Items.COAL);
+        final Map<AEKey, List<IPatternDetails>> network = new HashMap<>();
+        final Object variants;
+        final Level level = allocate(net.minecraft.server.level.ServerLevel.class);
+
+        HiddenConsumableTree() throws Exception {
+            var root = node(order, null);
+            var makeOrder = pattern(root, 1, false, input(diamond, 1));
+            var makeDiamond = pattern(makeOrder.child(0), 1, false, input(shard, 1));
+            var grow = pattern(makeDiamond.child(0), 2, true, input(diamond, 1), input(powder, 8));
+            var makePowder = pattern(grow.child(1), 2, false, input(rod, 1));
+            pattern(makePowder.child(0), 3, false, input(raw, 2));
+
+            var service = (ICraftingService) Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[]{ICraftingService.class}, (proxy, method, args) -> {
+                        if (method.getName().equals("getCraftingFor")) return network.getOrDefault(args[0], List.of());
+                        throw new AssertionError(method.getName());
+                    });
+            var constructor = Class.forName(AelisPlanner.class.getName() + "$Compiler").getDeclaredConstructors()[0];
+            constructor.setAccessible(true);
+            AelisPlanner.PauseCheckpoint checkpoint = () -> {};
+            var compiler = constructor.newInstance(256, Long.MAX_VALUE, checkpoint, Set.of(),
+                    AelisPlanner.ProgressSink.NONE, service);
+            var compile = compiler.getClass().getDeclaredMethod("compile", CraftingTreeNode.class);
+            compile.setAccessible(true);
+            variants = invoke("buildGlobalCyclicVariants", compile.invoke(compiler, root), null, checkpoint);
+            assertNotNull(variants);
+        }
+
+        @SuppressWarnings("unchecked")
+        AelisCyclicDemandSolver.Plan<AEKey, Object> plan(Map<AEKey, BigInteger> stock) throws Exception {
+            var limits = new AelisCyclicDemandSolver.Limits(256, 1_000_000,
+                    System.nanoTime() + TimeUnit.SECONDS.toNanos(5), true);
+            var preserved = invoke("solveGlobalCyclePlan", variants, order, BigInteger.valueOf(17), stock, limits);
+            assertEquals(true, property(preserved, "converged"));
+            return (AelisCyclicDemandSolver.Plan<AEKey, Object>) property(property(preserved, "result"), "plan");
+        }
+
+        AEKey product(Object candidate) throws Exception {
+            return ((IPatternDetails) property(candidate, "details")).getPrimaryOutput().what();
+        }
+
+        Map<AEKey, Long> crafts(AelisCyclicDemandSolver.Plan<AEKey, Object> plan) throws Exception {
+            var tasks = new HashMap<AEKey, Long>();
+            for (var entry : plan.firings().entrySet()) tasks.put(product(entry.getKey()), entry.getValue().longValueExact());
+            return tasks;
+        }
+
+        private Process pattern(TreeNode owner, int count, boolean pruned, IPatternDetails.IInput... inputs) throws Exception {
+            var process = allocate(Process.class);
+            process.pattern = new IPatternDetails() {
+                public AEItemKey getDefinition() { return owner.key; }
+                public IInput[] getInputs() { return inputs; }
+                public List<GenericStack> getOutputs() { return List.of(new GenericStack(owner.key, count)); }
+            };
+            process.children = new LinkedHashMap<>();
+            for (var input : inputs) {
+                process.children.put(node((AEItemKey) input.getPossibleInputs()[0].what(), input), input.getMultiplier());
+            }
+            network.put(owner.key, List.of(process.pattern));
+            if (pruned) owner.pruned = process;
+            else owner.visible.add(process);
+            return process;
+        }
+
+        private TreeNode node(AEItemKey key, IPatternDetails.IInput input) throws Exception {
+            var node = allocate(TreeNode.class);
+            node.key = key;
+            node.input = input;
+            node.visible = new ArrayList<>();
+            node.level = level;
+            return node;
+        }
+
+        private static IPatternDetails.IInput input(AEKey key, int amount) {
+            return new IPatternDetails.IInput() {
+                public GenericStack[] getPossibleInputs() { return new GenericStack[]{new GenericStack(key, 1)}; }
+                public long getMultiplier() { return amount; }
+                public boolean isValid(AEKey candidate, Level level) { return key.equals(candidate); }
+                public AEKey getRemainingKey(AEKey candidate) { return null; }
+            };
+        }
+
+        private static <T> T allocate(Class<T> type) throws Exception {
+            var field = Unsafe.class.getDeclaredField("theUnsafe");
+            field.setAccessible(true);
+            return type.cast(((Unsafe) field.get(null)).allocateInstance(type));
+        }
+    }
+
+    private static final class TreeNode extends CraftingTreeNode implements AelisCraftingTreeNodeBridge {
+        AEItemKey key;
+        IPatternDetails.IInput input;
+        Level level;
+        ArrayList<CraftingTreeProcess> visible;
+        Process pruned;
+        private TreeNode() { super(null, null, null, 1, null, -1); }
+        public CraftingCalculation molecularmanipulator$getJob() { throw new AssertionError(); }
+        public CraftingTreeProcess molecularmanipulator$restoreProcess(ICraftingService service, IPatternDetails details) {
+            assertSame(pruned.pattern, details);
+            return pruned;
+        }
+        public AEKey molecularmanipulator$getWhat() { return key; }
+        public long molecularmanipulator$getAmount() { return 1; }
+        public IPatternDetails.IInput molecularmanipulator$getParentInput() { return input; }
+        public Level molecularmanipulator$getLevel() { return level; }
+        public boolean molecularmanipulator$canEmit() { return false; }
+        public ArrayList<CraftingTreeProcess> molecularmanipulator$getProcesses() { return visible; }
+        public void molecularmanipulator$buildChildPatterns() {}
+        public Iterable<InputTemplate> molecularmanipulator$getValidItemTemplates(ICraftingInventory inventory) {
+            return List.of(new InputTemplate(key, 1));
+        }
+        public void molecularmanipulator$request(CraftingSimulationState inventory, long count, KeyCounter containers) {
+            throw new AssertionError();
+        }
+    }
+
+    private static final class Process extends CraftingTreeProcess implements AelisCraftingTreeProcessBridge {
+        IPatternDetails pattern;
+        LinkedHashMap<CraftingTreeNode, Long> children;
+        private Process() { super(null, null, null, null); }
+        TreeNode child(int index) { return (TreeNode) List.copyOf(children.keySet()).get(index); }
+        public IPatternDetails molecularmanipulator$getDetails() { return pattern; }
+        public Map<CraftingTreeNode, Long> molecularmanipulator$getChildNodes() { return children; }
+        public boolean molecularmanipulator$hasContainerItems() { return false; }
+        public boolean molecularmanipulator$limitsQuantity() { return false; }
+        public boolean molecularmanipulator$isPossible() { return true; }
+        public void molecularmanipulator$setPossible(boolean value) { assertTrue(value); }
+        public boolean molecularmanipulator$hasMultiplePaths() { return false; }
+        public void molecularmanipulator$request(CraftingSimulationState inventory, long count) { throw new AssertionError(); }
     }
 
     @Test void exactCycleNbtRoundTripKeepsHugeStepCountsAndOutstandingOutputs() throws Exception {

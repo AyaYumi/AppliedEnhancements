@@ -181,6 +181,31 @@ class AelisCycleRuntimeControllerTest {
     }
 
     @Test
+    void finalConversionKeepsItsInputsAndTheSeedThatNoLaterPatternReplaces() {
+        var makeDiamonds = new TestAEKey("make_diamonds");
+        var makeRedMatter = new TestAEKey("make_red_matter");
+        var diamond = new TestAEKey("diamond");
+        var redMatter = new TestAEKey("red_matter");
+        var plan = new AelisCycleExecutionPlan(List.of(
+                new AelisCycleExecutionPlan.Step(makeRedMatter, 1, Map.of(diamond, 1L), Set.of()),
+                new AelisCycleExecutionPlan.Step(makeDiamonds, 2, Map.of(redMatter, 1L), Set.of()),
+                new AelisCycleExecutionPlan.Step(makeRedMatter, 1, Map.of(diamond, 1L), Set.of())),
+                Map.of(diamond, 1L), Set.of(diamond, redMatter), AelisCycleSeedPolicy.PRESERVE_MINIMUM,
+                new AelisCycleExecutionPlan.Phase(Set.of(), Map.of(
+                        makeRedMatter, Map.of(redMatter, 2L), makeDiamonds, Map.of(diamond, 2L))));
+        var runtime = AelisCycleRuntimeController.withCyclePhase(plan);
+        runtime.patternDispatched(makeRedMatter, 1);
+        runtime.recordReturned(redMatter, 2);
+        runtime.patternDispatched(makeDiamonds, 2);
+        assertEquals(2L, runtime.amountToRetain(diamond, 4, 0));
+        runtime.recordReturned(diamond, 4);
+        runtime.patternDispatched(makeRedMatter, 1);
+        runtime.recordReturned(redMatter, 2);
+        assertTrue(runtime.isCyclePhaseComplete());
+        assertEquals(1L, runtime.requiredRetainedAmount(diamond));
+    }
+
+    @Test
     void returnRetentionCountsAllRemainingStepsWithoutOverflow() {
         var first = new TestAEKey("first");
         var second = new TestAEKey("second");

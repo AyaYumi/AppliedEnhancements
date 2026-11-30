@@ -334,6 +334,7 @@ class AelisFixedRemainderPlanningTest {
         IPatternDetails.IInput input;
         ArrayList<CraftingTreeProcess> processes;
         private FakeNode() { super(null, null, null, 1, null, 0); }
+        public appeng.crafting.CraftingCalculation molecularmanipulator$getJob() { throw new AssertionError(); }
         public AEKey molecularmanipulator$getWhat() { return key; }
         public long molecularmanipulator$getAmount() { return 1; }
         public IPatternDetails.IInput molecularmanipulator$getParentInput() { return input; }

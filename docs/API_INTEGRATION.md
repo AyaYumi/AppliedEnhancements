@@ -395,7 +395,9 @@ Make returned products available for subsequent cyclic dispatch, using `amountTo
 
 Planning derives the startup seed vector from the cycle dispatch schedule and counts stock consumed by downstream recipes in the job's ME inputs. Under `PRESERVE_MINIMUM`, the plan covers the requested output and retains the minimum startup vector. Keep the reserve in the CPU inventory until normal job cleanup returns it to ME storage, and deliver the full requested quantity.
 
-Use the shared batch transaction below to register work before a provider can synchronously return its outputs.
+When AE2 prunes a recursive branch, the planner also recovers the ordinary recipes supplying consumables to that branch. It uses available stock first and schedules the upstream work for the balance. A missing startup seed or an unavailable raw ingredient still appears as a shortage.
+
+When a provider can return products during `pushPattern`, register the expected items in the CPU's waiting inventory before calling the provider. Keep those entries for delayed returns. If the provider refuses the push, roll back only that push's outstanding quantities so returns from earlier accepted work stay settled.
 
 Do not implement only the marker interface. A CPU that advertises the capability but ignores ordering, protected inputs, final-output retention, or persistence can still deadlock.
 
