@@ -92,6 +92,9 @@ changes the client view only.
 If two recipes in a loop compete for the same stock (for example, grinding and
 charging Certus Quartz), AELIS checks for a runnable batch order before marking
 that intermediate missing. The selected seed policy still applies.
+During protected cycle steps, AdvancedAE quantum CPUs use their ordered provider
+push instead of Thunderbolt or ECO fast paths that could consume a later step's
+inputs first. Ordinary orders keep their usual batching.
 
 Configuration names, tooltips and enum choices have English and Simplified
 Chinese translations. The Configured 2.6.3 UI/save patches require the master;

@@ -19,6 +19,7 @@ import com.appliedenhancements.api.AelisBatchExecutionContext;
 import com.appliedenhancements.api.AelisCycleRuntimeController;
 import com.appliedenhancements.runtime.AelisCycleDispatchScope;
 import com.appliedenhancements.runtime.AdvancedAeCycleRecovery;
+import com.appliedenhancements.runtime.QuantumCycleDispatch;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -39,7 +40,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Pseudo
 // Apply after default-priority CPU observers, matching the Forge integration.
 @Mixin(targets = "net.pedroksl.advanced_ae.common.logic.AdvCraftingCPULogic", remap = false, priority = 900)
-public abstract class AdvancedAeCraftingCycleMixin {
+public abstract class AdvancedAeCraftingCycleMixin implements QuantumCycleDispatch {
     @Shadow public abstract ListCraftingInventory getInventory();
     @Shadow public abstract GenericStack getFinalJobOutput();
     @Shadow public abstract boolean hasJob();
@@ -51,6 +52,11 @@ public abstract class AdvancedAeCraftingCycleMixin {
     @Unique private int appliedenhancements$dispatchDepth;
     @Unique private boolean appliedenhancements$retainingCycleOutput;
     @Unique private static final String APPLIEDENHANCEMENTS_CYCLE_TAG = "appliedenhancementsCycleRuntime";
+
+    @Override
+    public boolean appliedenhancements$requiresOrderedDispatch() {
+        return appliedenhancements$cycleRuntime != null && appliedenhancements$cycleRuntime.hasActiveSeedProtection();
+    }
 
     @ModifyVariable(method = "trySubmitJob", at = @At("HEAD"), argsOnly = true)
     private ICraftingPlan appliedenhancements$normalizeCyclePlan(ICraftingPlan plan) {

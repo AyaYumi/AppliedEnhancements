@@ -19,6 +19,7 @@ public final class PlannerMixinPlugin implements IMixinConfigPlugin {
         // Check the game loader's class resources without loading any addon classes.
         if (targetClassName.startsWith("com.neuvillette.ae2ct.")
                 || targetClassName.startsWith("net.pedroksl.advanced_ae.")
+                || targetClassName.startsWith("cn.dancingsnow.neoecoae.")
                 || targetClassName.startsWith("com.sorrowmist.useless.")
                 || targetClassName.startsWith("de.mari_023.ae2wtlib.")
                 || targetClassName.startsWith("com.mrcrayfish.configured.")
