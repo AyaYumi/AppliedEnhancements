@@ -89,6 +89,10 @@ alternative inputs. It is limited to 512 material nodes and 2048 edges; switch t
 Materials for the full summary if it is truncated or unavailable. Moving nodes
 changes the client view only.
 
+If two recipes in a loop compete for the same stock (for example, grinding and
+charging Certus Quartz), AELIS checks for a runnable batch order before marking
+that intermediate missing. The selected seed policy still applies.
+
 Configuration names, tooltips and enum choices have English and Simplified
 Chinese translations. The Configured 2.6.3 UI/save patches require the master;
 TOML comments remain bilingual and stored enum identifiers remain unchanged.

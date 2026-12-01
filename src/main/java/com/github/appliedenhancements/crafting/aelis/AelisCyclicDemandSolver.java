@@ -457,33 +457,19 @@ final class AelisCyclicDemandSolver<K, V> {
             }
         }
 
-        for (int keyIndex = 0; keyIndex < size; keyIndex++) {
+        // The worklist is drained. Net production minus required is the surplus after
+        // delivery; the schedule starts/ends before any downstream delivery takes place.
+        BigInteger[] endStock = required;
+        for (int i = 0; i < size; i++) {
             checkInterrupted();
-            K key = component.get(keyIndex);
-            BigInteger balance = value(available, key)
-                    .subtract(value(accumulatedDemands, key));
-            for (int pattern = 0; pattern < size; pattern++) {
-                checkInterrupted();
-                Variant<K, V> variant = selected[pattern];
-                if (variant == null || firings[pattern].signum() == 0) {
-                    continue;
-                }
-                if (key.equals(variant.output)) {
-                    balance = balance.add(
-                            variant.outputAmount.multiply(firings[pattern]));
-                }
-                BigInteger input = internalInputAmount(variant, key);
-                if (input.signum() > 0) {
-                    balance = balance.subtract(input.multiply(firings[pattern]));
-                }
-            }
-            if (balance.signum() < 0) {
-                return null;
-            }
+            BigInteger produced = firings[i].signum() == 0 ? ZERO : effectiveOutput[i].multiply(firings[i]);
+            BigInteger surplus = produced.subtract(required[i]);
+            if (surplus.signum() < 0) return null;
+            endStock[i] = surplus.add(value(accumulatedDemands, component.get(i)));
         }
 
         SeedSchedule<K, V> seedSchedule = proveFiringSchedule(
-                component, selected, firings, available);
+                component, selected, firings, available, endStock, effectiveOutput, consumers);
         if (seedSchedule == null) {
             return null;
         }
@@ -539,7 +525,8 @@ final class AelisCyclicDemandSolver<K, V> {
 
     private SeedSchedule<K, V> proveFiringSchedule(
             List<K> component, Variant<K, V>[] selected,
-            BigInteger[] totalFirings, Map<K, BigInteger> available) throws InterruptedException {
+            BigInteger[] totalFirings, Map<K, BigInteger> available, BigInteger[] endStock,
+            BigInteger[] netOutput, List<List<DemandEdge>> inputs) throws InterruptedException {
         int size = component.size();
         BigInteger[] remaining = totalFirings.clone();
         var balance = new LinkedHashMap<K, BigInteger>();
@@ -587,6 +574,12 @@ final class AelisCyclicDemandSolver<K, V> {
             }
 
             if (selectedPattern < 0) {
+                if (missing.isEmpty() && !executionSchedule.isEmpty()) {
+                    // A previous batch may have spent a shared input another recipe needed.
+                    // Prove the entire order from its end, not just the blocked suffix.
+                    var reordered = scheduleBackwards(component, selected, totalFirings, endStock, netOutput, inputs);
+                    if (reordered != null || stoppedBy != Failure.NONE) return reordered;
+                }
                 BigInteger cheapest = null;
                 for (int pattern = 0; pattern < size; pattern++) {
                     checkInterrupted();
@@ -632,22 +625,7 @@ final class AelisCyclicDemandSolver<K, V> {
             }
 
             Variant<K, V> variant = selected[selectedPattern];
-            var stepInputs = new LinkedHashMap<K, BigInteger>();
-            var selfReplenishingInputs = new LinkedHashSet<K>();
-            for (K key : component) {
-                BigInteger inputAmount = internalInputAmount(variant, key);
-                if (inputAmount.signum() <= 0) {
-                    continue;
-                }
-                stepInputs.put(key, inputAmount);
-                if (key.equals(variant.output)
-                        && variant.outputAmount.compareTo(inputAmount) >= 0) {
-                    selfReplenishingInputs.add(key);
-                }
-            }
-            executionSchedule.add(new ScheduleStep<>(
-                    variant.id, selectedBatch,
-                    stepInputs, selfReplenishingInputs));
+            executionSchedule.add(scheduleStep(component, variant, selectedBatch));
             boolean outputApplied = false;
             for (K key : component) {
                 BigInteger inputAmount = internalInputAmount(variant, key);
@@ -685,6 +663,69 @@ final class AelisCyclicDemandSolver<K, V> {
                     remaining[selectedPattern].subtract(selectedBatch);
         }
         return new SeedSchedule<>(missing, balance, minimumBalance, executionSchedule);
+    }
+
+    /** For a fixed selection each key has only one producer. In reverse each recipe
+     * consumes only its own output and restores its inputs, so undoing an affordable
+     * batch cannot disable a different recipe. A full traversal is a forward witness
+     * with the original inventory and firing counts, without any injected seed. */
+    private SeedSchedule<K, V> scheduleBackwards(List<K> keys, Variant<K, V>[] selected,
+            BigInteger[] firings, BigInteger[] endStock, BigInteger[] netOutput,
+            List<List<DemandEdge>> inputs) throws InterruptedException {
+        var remaining = firings.clone();
+        var stock = endStock.clone();
+        var minimum = endStock.clone();
+        var steps = new ArrayList<ScheduleStep<K, V>>();
+        int unfinished = 0;
+        for (var count : firings) if (count.signum() > 0) unfinished++;
+        while (unfinished != 0) {
+            boolean advanced = false;
+            for (int i = 0; i < remaining.length; i++) {
+                if (!checkpoint()) return null;
+                if (remaining[i].signum() == 0) continue;
+                var variant = selected[i];
+                var spare = stock[i].subtract(variant.outputAmount);
+                if (spare.signum() < 0) continue;
+                // Every fired variant has positive net output (see solveSelection).
+                // Undoing the first craft needs the full output, not just its net gain.
+                var count = remaining[i].min(ONE.add(spare.divide(netOutput[i])));
+                stock[i] = stock[i].subtract(netOutput[i].multiply(count));
+                // In forward order the lowest point is after the first self-input
+                // withdrawal, before its output returns. Other inputs only rise in reverse.
+                var selfInput = variant.outputAmount.subtract(netOutput[i]);
+                minimum[i] = minimum[i].min(stock[i].subtract(selfInput));
+                for (var edge : inputs.get(i)) {
+                    checkInterrupted();
+                    int key = edge.keyIndex;
+                    stock[key] = stock[key].add(edge.amount.multiply(count));
+                }
+                steps.add(scheduleStep(keys, variant, count));
+                remaining[i] = remaining[i].subtract(count);
+                if (remaining[i].signum() == 0) unfinished--;
+                advanced = true;
+            }
+            if (!advanced) return null;
+        }
+        Collections.reverse(steps);
+        var ending = new LinkedHashMap<K, BigInteger>();
+        var floor = new LinkedHashMap<K, BigInteger>();
+        for (int i = 0; i < keys.size(); i++) {
+            ending.put(keys.get(i), endStock[i]);
+            floor.put(keys.get(i), minimum[i]);
+        }
+        return new SeedSchedule<>(Map.of(), ending, floor, steps);
+    }
+
+    private static <K, V> ScheduleStep<K, V> scheduleStep(List<K> keys, Variant<K, V> variant,
+            BigInteger count) throws InterruptedException {
+        var inputs = new LinkedHashMap<K, BigInteger>();
+        for (K key : keys) {
+            BigInteger amount = internalInputAmount(variant, key);
+            if (amount.signum() > 0) inputs.put(key, amount);
+        }
+        var self = inputs.get(variant.output);
+        return new ScheduleStep<>(variant.id, count, inputs,
+                self != null && variant.outputAmount.compareTo(self) >= 0 ? Set.of(variant.output) : Set.of());
     }
 
     static void checkInterrupted() throws InterruptedException {

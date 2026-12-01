@@ -127,6 +127,46 @@ class AelisCyclicDemandSolverTest {
     }
 
     @Test
+    void reordersSharedInputsWithoutSpendingTheCatalystBeforeItsOutputReturns() {
+        var variants = Map.of(
+                "crystal", List.of(variant("grow", "crystal", 66, input("charged", 16),
+                        input("dust", 16), input("crystal", 1), input("crystal", 1))),
+                "charged", List.of(variant("charge", "charged", 64, input("crystal", 64))),
+                "dust", List.of(variant("grind", "dust", 1, input("crystal", 1))));
+        var stock = Map.of("crystal", bi(130), "dust", bi(64));
+        var demand = Map.of("charged", bi(1024), "crystal", bi(2), "dust", bi(64));
+        var result = solve(variants, demand, stock, limits(256, 1_000_000));
+        assertTrue(result.solved(), () -> String.valueOf(result.failure()));
+        var plan = result.plan();
+        assertTrue(plan.missing().isEmpty(), () -> plan.missing().toString());
+
+        var inventory = new LinkedHashMap<>(plan.requiredAvailable());
+        var minimum = new LinkedHashMap<>(inventory);
+        for (var key : variants.keySet()) minimum.putIfAbsent(key, BigInteger.ZERO);
+        var byId = Map.of("grow", variants.get("crystal").getFirst(),
+                "charge", variants.get("charged").getFirst(), "grind", variants.get("dust").getFirst());
+        for (var step : plan.executionSchedule()) {
+            var recipe = byId.get(step.id());
+            for (int craft = 0; craft < step.firings().intValueExact(); craft++) {
+                for (var input : recipe.inputs()) {
+                    var left = inventory.merge(input.key(), input.amount().negate(), BigInteger::add);
+                    assertTrue(left.signum() >= 0, () -> "Overdrawn " + input.key() + " in " + step);
+                    minimum.merge(input.key(), left, BigInteger::min);
+                }
+                inventory.merge(recipe.output(), recipe.outputAmount(), BigInteger::add);
+            }
+        }
+        for (var key : variants.keySet()) {
+            var used = plan.requiredAvailable().getOrDefault(key, BigInteger.ZERO);
+            assertTrue(used.compareTo(stock.getOrDefault(key, BigInteger.ZERO)) <= 0);
+            assertEquals(used.subtract(minimum.getOrDefault(key, BigInteger.ZERO)),
+                    plan.minimumSeeds().getOrDefault(key, BigInteger.ZERO));
+            assertEquals(demand.get(key).add(plan.surplus().getOrDefault(key, BigInteger.ZERO)),
+                    inventory.get(key));
+        }
+    }
+
+    @Test
     void solvesLargeNearNeutralSelfFeedbackWithoutLinearIteration() {
         var variants = Map.of(
                 "A", List.of(variant(

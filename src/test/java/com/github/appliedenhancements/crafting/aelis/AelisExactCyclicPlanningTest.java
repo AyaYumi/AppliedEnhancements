@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.crafting.ICraftingService;
+import appeng.api.stacks.AEFluidKey;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
@@ -36,6 +37,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.material.Fluids;
 import net.neoforged.fml.config.IConfigSpec;
 import net.neoforged.fml.config.ModConfig;
 import org.junit.jupiter.api.*;
@@ -52,6 +54,7 @@ class AelisExactCyclicPlanningTest {
                 appeng.api.stacks.AEKeyType.REGISTRY_KEY, com.mojang.serialization.Lifecycle.stable());
         appeng.api.stacks.AEKeyTypesInternal.setRegistry(keys);
         appeng.api.stacks.AEKeyTypesInternal.register(appeng.api.stacks.AEKeyType.items());
+        appeng.api.stacks.AEKeyTypesInternal.register(appeng.api.stacks.AEKeyType.fluids());
         keys.freeze();
         // The standalone fixture has no AE2 item-registration event. Its codec
         // only needs a bound missing-content sentinel distinct from these test items.
@@ -153,6 +156,117 @@ class AelisExactCyclicPlanningTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(AelisCycleSeedPolicy.class)
+    @SuppressWarnings("unchecked") // CompiledCandidate is private; the preserved plan's key type is AEKey.
+    void competingCrystalPatternsDeliverOrderFromReservedStock(AelisCycleSeedPolicy policy) throws Exception {
+        loadConfig(policy);
+        var loop = new CrystalLoop();
+        var stock = Map.<AEKey, BigInteger>of(loop.normal, BigInteger.valueOf(128), loop.dust, BigInteger.valueOf(64),
+                loop.water, BigInteger.valueOf(Long.MAX_VALUE));
+        var global = loop.solve(stock, false);
+        var globalPlan = (AelisCyclicDemandSolver.Plan<AEKey, ?>) property(property(global, "result"), "plan");
+        assertEquals(Map.of(), globalPlan.missing(), "global plan");
+        loop.replay(global, globalPlan.requiredAvailable(), stock, policy);
+
+        var local = loop.solve(stock, true);
+        var localPlan = (AelisCyclicRegionSolver.Plan<AEKey, ?>) property(property(local, "result"), "plan");
+        assertEquals(Map.of(), localPlan.missingSeeds(), "local region");
+        // The local path delegates water to the parent instead of reserving it as a cyclic seed.
+        assertEquals(Set.of(loop.water), localPlan.externalDemands().keySet());
+        var localReserved = new HashMap<>(localPlan.requiredAvailable());
+        localReserved.put(loop.water, localPlan.externalDemands().get(loop.water));
+        loop.replay(local, localReserved, stock, policy);
+
+        var scarce = new HashMap<>(stock);
+        scarce.put(loop.water, globalPlan.requiredAvailable().get(loop.water).subtract(BigInteger.ONE));
+        var shortResult = property(loop.solve(scarce, false), "result");
+        var shortPlan = (AelisCyclicDemandSolver.Plan<?, ?>) property(shortResult, "plan");
+        assertEquals(Map.of(loop.water, BigInteger.ONE), shortPlan.missing(), "one mB is genuinely missing");
+    }
+
+    private static final class CrystalLoop {
+        // Distinct registered items stand in for the three AE2 materials in the standalone fixture.
+        final AEItemKey normal = AEItemKey.of(Items.QUARTZ), dust = AEItemKey.of(Items.REDSTONE),
+                charged = AEItemKey.of(Items.AMETHYST_SHARD);
+        final AEKey water = AEFluidKey.of(Fluids.WATER);
+        final BigInteger order = BigInteger.valueOf(1024);
+        final Map<AEKey, List<AelisCyclicDemandSolver.Variant<AEKey, Object>>> variants = new LinkedHashMap<>();
+        final Map<AEKey, IPatternDetails> recipes = new HashMap<>();
+
+        CrystalLoop() throws Exception {
+            add(dust, 1, input(normal, 1));
+            add(charged, 64, input(normal, 64), input(water, 1000));
+            add(normal, 64, input(charged, 16), input(dust, 16), input(water, 500));
+        }
+
+        private void add(AEItemKey output, int amount, IPatternDetails.IInput... inputs) throws Exception {
+            var details = pattern(output, new GenericStack(output, amount), inputs);
+            recipes.put(details.getDefinition(), details);
+            var ingredients = Arrays.stream(inputs).map(input -> {
+                var stack = input.getPossibleInputs()[0];
+                return new AelisCyclicDemandSolver.Input<>(stack.what(),
+                        BigInteger.valueOf(stack.amount() * input.getMultiplier()));
+            }).toList();
+            variants.put(output, List.of(new AelisCyclicDemandSolver.Variant<>(candidate(details),
+                    output, BigInteger.valueOf(amount), ingredients)));
+        }
+
+        Object solve(Map<AEKey, BigInteger> stock, boolean local) throws Exception {
+            var limits = new AelisCyclicDemandSolver.Limits(256, 1_000_000,
+                    System.nanoTime() + TimeUnit.SECONDS.toNanos(5), true);
+            var preserved = local ? invoke("solveLocalCyclePlan", new AelisCyclicRegionDetector.Region<>(
+                    variants.keySet(), variants), charged, order, stock, limits)
+                    : invoke("solveGlobalCyclePlan", variants, charged, order, stock, limits);
+            assertEquals(true, property(preserved, "converged"));
+            var result = property(preserved, "result");
+            assertEquals(true, property(result, "solved"), String.valueOf(property(result, "failure")));
+            return preserved;
+        }
+
+        void replay(Object preserved, Map<AEKey, BigInteger> reserved, Map<AEKey, BigInteger> stock,
+                AelisCycleSeedPolicy policy) throws Exception {
+            var balance = new HashMap<>(reserved);
+            reserved.forEach((key, amount) -> assertTrue(amount.compareTo(stock.getOrDefault(key, BigInteger.ZERO)) <= 0,
+                    () -> "Cannot reserve " + amount + " of " + key));
+            var plan = (AelisCycleExecutionPlan) property(preserved, "executionPlan");
+            assertNotNull(plan);
+            assertEquals(policy, plan.seedPolicy());
+            var cpu = AelisCycleRuntimeController.withCyclePhase(plan);
+            while (!cpu.isComplete()) {
+                var step = cpu.currentStep().orElseThrow();
+                var recipe = recipes.get(step.patternDefinition());
+                assertNotNull(recipe, "Unknown CPU pattern");
+                // No recipe consumes its own output, so checking the whole consecutive batch is exact.
+                var crafts = cpu.exactRemainingCrafts();
+                for (var input : recipe.getInputs()) {
+                    var stack = input.getPossibleInputs()[0];
+                    var cost = crafts.multiply(BigInteger.valueOf(stack.amount() * input.getMultiplier()));
+                    assertTrue(balance.merge(stack.what(), cost.negate(), BigInteger::add).signum() >= 0,
+                            () -> "Unfunded " + stack.what() + " at CPU step " + step);
+                }
+                cpu.patternDispatched(step.patternDefinition(), crafts);
+                for (var output : recipe.getOutputs()) {
+                    var produced = crafts.multiply(BigInteger.valueOf(output.amount()));
+                    balance.merge(output.what(), produced, BigInteger::add);
+                    cpu.recordReturned(output.what(), produced);
+                }
+            }
+            assertEquals(BigInteger.ZERO, balance.get(water), "reserve exactly the water used by the CPU");
+            assertTrue(balance.merge(charged, order.negate(), BigInteger::add).signum() >= 0, "deliver 1024 charged");
+            assertFalse(plan.minimumSeeds().isEmpty(), "this loop cannot start without stock");
+            for (var seed : plan.minimumSeeds().entrySet()) {
+                long floor = policy == AelisCycleSeedPolicy.PRESERVE_MINIMUM ? seed.getValue() : 0;
+                assertEquals(floor, cpu.requiredRetainedAmount(seed.getKey()));
+                assertTrue(balance.getOrDefault(seed.getKey(), BigInteger.ZERO).compareTo(BigInteger.valueOf(floor)) >= 0,
+                        () -> "Delivery consumed retained " + seed.getKey());
+            }
+            if (policy == AelisCycleSeedPolicy.MAX_THROUGHPUT) {
+                assertEquals(Map.of(), property(preserved, "retainedSeeds"));
+            }
+        }
+    }
+
     @Test void recursionHiddenConsumablePlansItsChainAndReportsOnlyTheRawShortfall() throws Exception {
         loadConfig(AelisCycleSeedPolicy.PRESERVE_MINIMUM);
         var tree = new HiddenConsumableTree();
@@ -251,11 +365,7 @@ class AelisExactCyclicPlanningTest {
 
         private Process pattern(TreeNode owner, int count, boolean pruned, IPatternDetails.IInput... inputs) throws Exception {
             var process = allocate(Process.class);
-            process.pattern = new IPatternDetails() {
-                public AEItemKey getDefinition() { return owner.key; }
-                public IInput[] getInputs() { return inputs; }
-                public List<GenericStack> getOutputs() { return List.of(new GenericStack(owner.key, count)); }
-            };
+            process.pattern = AelisExactCyclicPlanningTest.pattern(owner.key, new GenericStack(owner.key, count), inputs);
             process.children = new LinkedHashMap<>();
             for (var input : inputs) {
                 process.children.put(node((AEItemKey) input.getPossibleInputs()[0].what(), input), input.getMultiplier());
@@ -273,15 +383,6 @@ class AelisExactCyclicPlanningTest {
             node.visible = new ArrayList<>();
             node.level = level;
             return node;
-        }
-
-        private static IPatternDetails.IInput input(AEKey key, int amount) {
-            return new IPatternDetails.IInput() {
-                public GenericStack[] getPossibleInputs() { return new GenericStack[]{new GenericStack(key, 1)}; }
-                public long getMultiplier() { return amount; }
-                public boolean isValid(AEKey candidate, Level level) { return key.equals(candidate); }
-                public AEKey getRemainingKey(AEKey candidate) { return null; }
-            };
         }
 
         private static <T> T allocate(Class<T> type) throws Exception {
@@ -368,11 +469,24 @@ class AelisExactCyclicPlanningTest {
         assertEquals(Map.of(seed, 2L), legacy.snapshot().pendingOutputs());
     }
 
+    private static IPatternDetails.IInput input(AEKey key, int amount) {
+        return new IPatternDetails.IInput() {
+            public GenericStack[] getPossibleInputs() { return new GenericStack[]{new GenericStack(key, 1)}; }
+            public long getMultiplier() { return amount; }
+            public boolean isValid(AEKey candidate, Level level) { return key.equals(candidate); }
+            public AEKey getRemainingKey(AEKey candidate) { return null; }
+        };
+    }
+
     private static IPatternDetails pattern(AEKey seed) {
+        return pattern(AEItemKey.of(Items.PAPER), new GenericStack(seed, 2));
+    }
+
+    private static IPatternDetails pattern(AEItemKey definition, GenericStack output, IPatternDetails.IInput... inputs) {
         return new IPatternDetails() {
-            @Override public AEItemKey getDefinition() { return AEItemKey.of(Items.PAPER); }
-            @Override public IInput[] getInputs() { return new IInput[0]; }
-            @Override public List<GenericStack> getOutputs() { return List.of(new GenericStack(seed, 2)); }
+            @Override public AEItemKey getDefinition() { return definition; }
+            @Override public IInput[] getInputs() { return inputs; }
+            @Override public List<GenericStack> getOutputs() { return List.of(output); }
         };
     }
 
@@ -381,8 +495,8 @@ class AelisExactCyclicPlanningTest {
         var constructor = Arrays.stream(type.getDeclaredConstructors())
                 .filter(c -> c.getParameterCount() == 12).findFirst().orElseThrow();
         constructor.setAccessible(true);
-        return constructor.newInstance(0, null, pattern, List.of(), List.of(), 2L, false, false, false,
-                null, null, List.of());
+        return constructor.newInstance(0, null, pattern, List.of(), List.of(), pattern.getPrimaryOutput().amount(),
+                false, false, false, null, null, List.of());
     }
 
     private static Object invoke(String name, Object... args) throws Exception {
