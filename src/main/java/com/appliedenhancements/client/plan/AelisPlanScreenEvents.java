@@ -23,8 +23,8 @@ public final class AelisPlanScreenEvents {
     public static void onOpening(ScreenEvent.Opening event) {
         var minecraft = Minecraft.getInstance();
         if (minecraft.player != null && shouldReplace(event.getNewScreen(),
-                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getGuiScaledHeight())) {
-            // The menu is already open; replace only its client view before the native screen is initialized.
+                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getGuiScaledHeight(), true)) {
+            // AE2 opens the menu before the plan is ready. Show AELIS's waiting view from the first frame.
             event.setNewScreen(new AelisCraftConfirmScreen(
                     (CraftConfirmScreen) event.getNewScreen(), minecraft.player.getInventory()));
         }
@@ -36,13 +36,13 @@ public final class AelisPlanScreenEvents {
         var screen = event.getScreen();
         // Also handle enabling the setting while an original confirmation screen is already open.
         if (minecraft.player == null || minecraft.screen != screen
-                || !shouldReplace(screen, screen.width, screen.height)) return;
+                || !shouldReplace(screen, screen.width, screen.height, false)) return;
         var original = (CraftConfirmScreen) screen;
         original.switchToScreen(new AelisCraftConfirmScreen(original, minecraft.player.getInventory()));
         event.setCanceled(true);
     }
 
-    private static boolean shouldReplace(Screen screen, int width, int height) {
+    private static boolean shouldReplace(Screen screen, int width, int height, boolean allowWaiting) {
         // Respect other addons' subclasses and an explicit choice to use the original view.
         if (screen == null || screen.getClass() != CraftConfirmScreen.class
                 || !Config.ENABLE_AELIS_PLAN_SCREEN.get()
@@ -50,8 +50,8 @@ public final class AelisPlanScreenEvents {
                 || !AelisPlanLayout.fit(width, height).usable()) return false;
         var menu = ((CraftConfirmScreen) screen).getMenu();
         return menu instanceof AelisCalculationPathMenuBridge bridge
-                && menu.getPlan() != null
-                && bridge.molecularmanipulator$getCalculationPath() == AelisCalculationPath.AELIS;
+                && (menu.getPlan() == null ? allowWaiting
+                        : bridge.molecularmanipulator$getCalculationPath() == AelisCalculationPath.AELIS);
     }
 
     static void showOriginal(AelisCraftConfirmScreen current, CraftConfirmScreen original) {

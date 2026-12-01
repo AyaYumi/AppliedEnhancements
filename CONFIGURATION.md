@@ -93,10 +93,10 @@ With the master on, the AELIS plan screen defaults on. To disable just the scree
 `enable_plan_screen = false` in the existing `[crafting.aelis]` section on the
 client. Once the changed configuration is loaded, an open AELIS plan screen also
 returns to the original AE2 view. This is a local presentation preference, not a
-server-controlled planner or crafting switch. With the screen enabled, confirmed
-AELIS results open in the custom view, which shows a waiting state while replanning.
-Native AE2 and external planners use AE2's original view without added planner
-labels. Detailed AELIS phases and measured progress follow
+server-controlled planner or crafting switch. With the screen enabled, the custom
+view shows a waiting state when confirmation opens and while replanning. AELIS
+results stay there; native AE2 and external results switch to AE2's original view
+without added planner labels. Detailed AELIS phases and measured progress follow
 `crafting.enable_progress_display`; the custom view's waiting animation also
 works when that setting is disabled.
 
@@ -189,8 +189,8 @@ Mixin（包括访问器、方法调用桥接和标记接口）一律不应用；
 总开关开启后，新界面默认启用。客户端配置文件已有的 `[crafting.aelis]` 节中，设置
 `enable_plan_screen = false` 即可关闭；配置重新加载后，已经打开的新界面也会切回
 AE2 原版确认界面。此项只控制当前客户端的界面，不影响服务端规划和合成执行。
-启用时，确认由 AELIS 生成的结果会进入新界面，重新规划在其中显示等待状态。
-AE2 原生和外部规划器使用原版确认视图，不添加规划器标签。
+启用时，打开合成确认或重新规划都会在新界面显示等待状态。AELIS 结果留在新界面；
+AE2 原生和外部规划器的结果会切回原版确认视图，不添加规划器标签。
 AELIS 的详细阶段和实际进度受 `crafting.enable_progress_display` 控制，关闭时新界面仍显示等待动画。
 
 材料列表和合成树使用同一计划。依赖图按需加载，节点尺寸随自身文本调整，只有存在

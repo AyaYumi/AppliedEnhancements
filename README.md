@@ -63,9 +63,10 @@ right-click. Both are GUI-only, independently configurable NeoForge key bindings
 Server movement/extraction revalidates permissions, source items and destination
 capacity. JEI give actions retain JEI's synchronized cheat permissions.
 
-When enabled and the layout is usable, the AELIS plan screen opens for confirmed
-AELIS results and keeps replanning in its waiting view. Native AE2 and external
-planners use the original confirmation view without added planner labels.
+When enabled and the layout is usable, the AELIS plan screen shows its waiting
+view as soon as confirmation opens and while replanning. AELIS results stay in
+that view; native AE2 and external results switch to the original confirmation
+view without added planner labels.
 Missing materials are highlighted and can be bookmarked through JEI. Hold Shift
 when Start is disabled to submit a waiting-input order; an available CPU with enough
 storage is still required. This does not create missing ingredients or bypass
