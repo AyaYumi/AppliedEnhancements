@@ -24,7 +24,8 @@ public final class PlannerIntegration {
                     game != null ? game.resolve(FMLConfig.defaultConfigPath()) : Path.of("defaultconfigs"));
         } catch (RuntimeException invalid) {
             LoggerFactory.getLogger("appliedenhancements").error(
-                    "Cannot read startup configuration; leaving AE2 integration disabled", invalid);
+                    "Cannot read startup configuration; leaving AE2 integration disabled: {}",
+                    invalid.toString().replace('\r', ' ').replace('\n', ' '));
             return false;
         }
     }

@@ -5,6 +5,14 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AelisPlanningLogTest {
+    @Test void faultLineKeepsContextAndCauseWithoutAdditionalLogLines() {
+        String line = AelisPlanningLog.formatFault("Batch move failed in {}",
+                "pattern\rmenu", new IllegalStateException("destination closed\nby the server"));
+        assertTrue(line.contains("pattern menu"));
+        assertTrue(line.contains("IllegalStateException: destination closed by the server"));
+        assertEquals(1L, line.lines().count());
+    }
+
     @Test void repeatedCategoryIsLimitedButIndependentCategoriesRemainVisible() {
         var time = new AtomicLong(100);
         var limiter = new AelisPlanningLog.RateLimiter(10, 8, 8, time::get);

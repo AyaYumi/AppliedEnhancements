@@ -235,16 +235,11 @@ idea {
     }
 }
 
-// Ship current source documentation, while generated JavaDoc remains a build artifact.
 tasks.named('jar', Jar).configure {
     includeEmptyDirs = false
     preserveFileTimestamps = false
     reproducibleFileOrder = true
     from('LICENSE')
-    from('docs') {
-        include 'API_INTEGRATION.md', 'API_INTEGRATION_ZH.md'
-        into 'docs'
-    }
 }
 
 tasks.register('apiJavadoc', Javadoc) {

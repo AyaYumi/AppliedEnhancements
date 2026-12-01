@@ -21,13 +21,7 @@ public final class AelisPlanningLog {
     /** Summarizes recoverable failures that can recur in a scheduling or UI loop. */
     public static void warning(String category, String message, Object... arguments) {
         if (!AppliedEnhancements.LOGGER.isWarnEnabled() || !WARNINGS.permit(category)) return;
-        if (arguments.length > 0 && arguments[arguments.length - 1] instanceof Throwable failure) {
-            var formatted = MessageFormatter.arrayFormat(message, arguments);
-            String cause = failure.toString().replace('\r', ' ').replace('\n', ' ');
-            AppliedEnhancements.LOGGER.warn("{} ({})", formatted.getMessage(), cause);
-        } else {
-            AppliedEnhancements.LOGGER.warn(message, arguments);
-        }
+        AppliedEnhancements.LOGGER.warn(formatFault(message, arguments));
     }
 
     public static void warn(String message, Object... arguments) {
@@ -36,8 +30,19 @@ public final class AelisPlanningLog {
 
     public static void error(String message, Object... arguments) {
         if (AppliedEnhancements.LOGGER.isErrorEnabled() && ERRORS.permit(message)) {
-            AppliedEnhancements.LOGGER.error(message, arguments);
+            AppliedEnhancements.LOGGER.error(formatFault(message, arguments));
         }
+    }
+
+    static String formatFault(String message, Object... arguments) {
+        if (arguments.length != 0) {
+            var formatted = MessageFormatter.arrayFormat(message, arguments);
+            message = formatted.getMessage();
+            if (formatted.getThrowable() != null) {
+                message += " (" + formatted.getThrowable() + ")";
+            }
+        }
+        return message.replace('\r', ' ').replace('\n', ' ');
     }
 
     static final class RateLimiter {

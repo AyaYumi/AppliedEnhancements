@@ -74,31 +74,10 @@ server submission checks. When the master is on, the AELIS plan screen defaults
 on; set `crafting.aelis.enable_plan_screen = false` in the client's common configuration to
 keep AE2's original confirmation view.
 
-Switch between Materials and Craft Tree to inspect the current plan. Drag nodes
-to move them, drag the background to pan, scroll or use the zoom buttons, and click
-cyclic-group headers to fold or unfold them. Search and filters highlight matching
-materials and retain related branches. Each node fits its own content: long names
-wrap, demand and crafting quantities use separate lines, and cyclic quantities add
-a row only when present. Instructions wrap below the canvas; compact layouts show
-the complete instructions in the Graph Help tooltip. Use Fullscreen beside the zoom
-controls to expand the tree across the game window. Click Exit fullscreen or press
-Esc to return, keeping the zoom, node positions and folded groups.
-
-The graph shows dependencies from scheduled recipes, with dashed links for
-alternative inputs. It is limited to 512 material nodes and 2048 edges; switch to
-Materials for the full summary if it is truncated or unavailable. Moving nodes
-changes the client view only.
-
-If two recipes in a loop compete for the same stock (for example, grinding and
-charging Certus Quartz), AELIS checks for a runnable batch order before marking
-that intermediate missing. The selected seed policy still applies.
-During protected cycle steps, AdvancedAE quantum CPUs use their ordered provider
-push instead of Thunderbolt or ECO fast paths that could consume a later step's
-inputs first. Ordinary orders keep their usual batching.
-
-Configuration names, tooltips and enum choices have English and Simplified
-Chinese translations. The Configured 2.6.3 UI/save patches require the master;
-TOML comments remain bilingual and stored enum identifiers remain unchanged.
+Switch between Materials and Craft Tree to inspect the plan. The tree supports
+search, zoom, dragging, folding and fullscreen. Use Materials for the full
+summary if the tree is truncated. See [planning settings](CONFIGURATION.md#planning-and-reservations)
+for details.
 
 Infinite supply requires an explicit marker such as the
 `#appliedenhancements:infinite_storage_cells` item tag or InfiniteStorageCellMarker.
