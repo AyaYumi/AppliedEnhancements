@@ -18,6 +18,7 @@
     "CraftConfirmMenuMixin",
     "CraftingCPUClusterCycleAwareMixin",
     "CraftingCpuLogicBatchMixin",
+    "CraftingCpuTickDispatchMixin",
     "ProcessingPatternPushMixin",
     "ExecutingCraftingJobCycleAccessor",
     "ExecutingCraftingJobLongSafetyMixin",

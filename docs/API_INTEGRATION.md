@@ -419,6 +419,8 @@ The three-argument plan constructor retains `MAX_THROUGHPUT`; the four-argument 
 
 Make returned products available for subsequent cyclic dispatch, using `amountToRetain` to retain final-output material needed by remaining cycles. Batch size is the minimum supported by all current inputs, `remainingCrafts()`, and the provider's safe limit. Use `remainingCrafts()` as a bounded long dispatch window; total remaining work and pending-output accounting use BigInteger. Per-dispatch material quantities and the existing long retention helpers retain their long limits. Advance by the actual dispatched count; do not fix batches to initial seed stock or add unplanned work.
 
+On a native AE2 CPU, AELIS bounds the task at the tick's dispatch call, including batchers that do not call `executeCrafting`. AELIS advances by the accepted crafts debited from that task before settling the batch's returns.
+
 Planning derives the startup seed vector from the cycle dispatch schedule and counts stock consumed by downstream recipes in the job's ME inputs. Under `PRESERVE_MINIMUM`, the plan covers the requested output and retains the minimum startup vector. Keep the reserve in the CPU inventory until normal job cleanup returns it to ME storage, and deliver the full requested quantity.
 
 When AE2 prunes a recursive branch, the planner also recovers the ordinary recipes supplying consumables to that branch. It uses available stock first and schedules the upstream work for the balance. A missing startup seed or an unavailable raw ingredient still appears as a shortage.

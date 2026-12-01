@@ -32,6 +32,7 @@ import com.appliedenhancements.runtime.CraftingAmountProjection;
 import com.appliedenhancements.runtime.NativeCpuReturnReservation;
 import com.appliedenhancements.runtime.NativeCycleDispatchProgress;
 import com.appliedenhancements.runtime.NativeCycleInputBudget;
+import com.appliedenhancements.runtime.NativeCycleTickDispatch;
 import com.appliedenhancements.runtime.NativeCycleTaskWindow;
 
 import appeng.api.config.Actionable;
@@ -64,7 +65,7 @@ import net.minecraft.world.level.Level;
 // they run first, their wrapper replaces the INVOKE that WrapOperation needs
 // to find and Mixin aborts during startup.
 @Mixin(value = CraftingCpuLogic.class, remap = false, priority = 1100)
-public abstract class CraftingCpuLogicBatchMixin {
+public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispatch {
     @Shadow
     private ExecutingCraftingJob job;
 
@@ -97,6 +98,7 @@ public abstract class CraftingCpuLogicBatchMixin {
     private AelisCycleRuntimeController appliedenhancements$cycleRuntime;
 
     @Unique private int appliedenhancements$dispatchDepth;
+    @Unique private boolean appliedenhancements$insideExecuteCrafting;
     @Unique private ExecutingCraftingJob appliedenhancements$windowJob;
     @Unique private NativeCycleTaskWindow appliedenhancements$window;
     @Unique private IdentityHashMap<IPatternDetails, NativeCycleInputBudget> appliedenhancements$budgets;
@@ -128,6 +130,31 @@ public abstract class CraftingCpuLogicBatchMixin {
     private int appliedenhancements$withBalancedBatchScope(int maxPatterns,
             CraftingService craftingService, IEnergyService energyService, Level level,
             Operation<Integer> original) {
+        if (appliedenhancements$cycleRuntime == null) {
+            return appliedenhancements$runDispatch(level, original, maxPatterns, craftingService, energyService, level);
+        }
+        if (appliedenhancements$insideExecuteCrafting) return 0;
+        appliedenhancements$insideExecuteCrafting = true;
+        try {
+            return appliedenhancements$pass != null
+                    ? original.call(maxPatterns, craftingService, energyService, level)
+                    : appliedenhancements$runDispatch(level, original, maxPatterns, craftingService, energyService, level);
+        } finally {
+            appliedenhancements$insideExecuteCrafting = false;
+        }
+    }
+
+    @Override
+    public int appliedenhancements$dispatchTick(Level level, Operation<Integer> original, Object... arguments) {
+        var runtime = appliedenhancements$cycleRuntime;
+        if (job == null || runtime == null || !runtime.hasActiveSeedProtection()) {
+            return original.call(arguments);
+        }
+        return appliedenhancements$runDispatch(level, original, arguments);
+    }
+
+    @Unique
+    private int appliedenhancements$runDispatch(Level level, Operation<Integer> execute, Object... arguments) {
         var scopes = APPLIEDENHANCEMENTS_BATCH_SCOPES.get();
         try (var cycleScope = AelisCycleDispatchScope.open(() -> appliedenhancements$cycleRuntime);
                 var scope = new MolecularBalancedBatchScope()) {
@@ -139,8 +166,8 @@ public abstract class CraftingCpuLogicBatchMixin {
                     var runtime = appliedenhancements$cycleRuntime;
                     if (appliedenhancements$dispatchDepth > 1 && runtime != null) return 0;
                     executed = job != null && runtime != null && runtime.hasActiveSeedProtection()
-                            ? appliedenhancements$dispatchWindow(runtime, maxPatterns, craftingService, energyService, level, original)
-                            : original.call(maxPatterns, craftingService, energyService, level);
+                            ? appliedenhancements$dispatchWindow(runtime, level, execute, arguments)
+                            : execute.call(arguments);
                 } finally {
                     appliedenhancements$dispatchDepth--;
                 }
@@ -159,8 +186,8 @@ public abstract class CraftingCpuLogicBatchMixin {
     }
 
     @Unique
-    private int appliedenhancements$dispatchWindow(AelisCycleRuntimeController runtime, int maxPatterns,
-            CraftingService service, IEnergyService energy, Level level, Operation<Integer> execute) {
+    private int appliedenhancements$dispatchWindow(AelisCycleRuntimeController runtime, Level level,
+            Operation<Integer> execute, Object[] arguments) {
         var owner = job;
         var access = (ExecutingCraftingJobCycleAccessor) owner;
         if (appliedenhancements$windowJob != owner) {
@@ -191,7 +218,7 @@ public abstract class CraftingCpuLogicBatchMixin {
                 appliedenhancements$pass = pass;
                 int operations;
                 try {
-                    operations = execute.call(maxPatterns, service, energy, level);
+                    operations = execute.call(arguments);
                 } finally {
                     appliedenhancements$pass = null;
                     appliedenhancements$attempt = null;
