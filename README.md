@@ -6,7 +6,7 @@
 
 [中文](README_ZH.md) · [API documentation](docs/API_INTEGRATION.md) · [Configuration](CONFIGURATION.md)
 
-Applied Enhancements **1.1.9** enhances AE2 crafting, storage access and pattern
+Applied Enhancements **21.3.0.7** enhances AE2 crafting, storage access and pattern
 terminals for Minecraft 1.21.1 / NeoForge. It provides exact planning, cycle-aware
 CPU execution, shared batch extraction/ownership transactions and terminal tools.
 
@@ -38,7 +38,7 @@ JEI 19.70.0.469 itself requires NeoForge 21.1.238+. ExtendedAE, AE2WTLib,
 AdvancedAE, Data Energistics and other integrations remain optional. New addon
 versions need runtime verification when they change internal hooks.
 
-Build `build/libs/appliedenhancements-1.1.9.jar` and install the same build on
+Install `appliedenhancements-21.3.0.7.jar` in the `mods` directory on both the
 client and server. Use the same master-switch setting and restart both.
 Enabled peers require mod payload protocol `12`; off peers register no mod
 channels, so mixed modes cannot connect. Addons use the separate public API;
@@ -115,10 +115,6 @@ MaxFast facade remains for existing 1.0.3 Java integrations.
 ```powershell
 .\gradlew.bat clean build apiJavadoc --no-configuration-cache
 ```
-
-The build runs unit regressions for planning, exact quantities, shared transactions,
-refunds, reservations, infinite classification, config migration, graph layout and
-interaction, bilingual localization and terminal APIs.
 
 ## Known limits
 

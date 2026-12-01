@@ -4,7 +4,7 @@
 
 [Exact CPU execution](#exact-cpu-execution) · [Shared batch execution](#shared-batch-execution)
 
-The current `1.1.9` source defaults to AE2 `19.2.18` and retains
+Applied Enhancements `21.3.0.7` for Minecraft `1.21.1` builds against AE2 `19.2.18` and retains
 the `[19.2.17,)` dependency range. Public API
 signatures use AE2 types; internal CPU display hooks are isolated compatibility
 implementation and require runtime verification after dependency changes.
@@ -45,9 +45,7 @@ for the planning, CPU/save, storage, UI, networking and optional-mod hooks.
 | Java | `21` | Compilation and runtime target |
 | NeoForge | `21.1.248` | Development runtime. Declared range: `[21.1.220,)` |
 | Applied Energistics 2 | `19.2.18` | Declared range: `[19.2.17,)`; public signatures directly reference AE2 types |
-| Applied Enhancements | `1.1.9` | Version covered by this guide |
-
-The shared extraction API `AelisBatchExecutionContext` and the [native smart doubling](#native-smart-doubling) query `AelisSmartDoublingApi` are available starting with `1.1.1`.
+| Applied Enhancements | `21.3.0.7` | Version covered by this guide |
 
 BigInteger plans are submitted without a universal CPU capability precheck. A saturated long projection does not force `simulation()` or override the CPU's submission result. Server-side integrations should read exact quantities through `AelisExactCraftingPlanApi.read(plan)`; `AelisCycleExecutionApi.copyMetadata` preserves them. The legacy `isPreviewOnly` marker now only indicates a saturated projection. The standard long fields remain projections, so acceptance by an unadapted CPU does not establish exact BigInteger execution support.
 
@@ -100,10 +98,10 @@ dependencies {
     compileOnly "org.appliedenergistics:appliedenergistics2:19.2.18"
 
     // Compile against the API without embedding this mod in your own JAR.
-    compileOnly files("libs/appliedenhancements-1.1.9.jar")
+    compileOnly files("libs/appliedenhancements-21.3.0.7.jar")
 
     // Add this only when the development run needs the integration at runtime.
-    runtimeOnly files("libs/appliedenhancements-1.1.9.jar")
+    runtimeOnly files("libs/appliedenhancements-21.3.0.7.jar")
 }
 ```
 
@@ -113,7 +111,7 @@ If your integration unconditionally loads Applied Enhancements API classes, decl
 [[dependencies.yourmod]]
 modId="appliedenhancements"
 type="required"
-versionRange="[1.1.1,)"
+versionRange="[21.3.0.7,)"
 ordering="AFTER"
 side="BOTH"
 ```
@@ -124,7 +122,7 @@ If all API references are isolated behind an optional compatibility layer, decla
 [[dependencies.yourmod]]
 modId="appliedenhancements"
 type="optional"
-versionRange="[1.1.1,)"
+versionRange="[21.3.0.7,)"
 ordering="AFTER"
 side="BOTH"
 ```

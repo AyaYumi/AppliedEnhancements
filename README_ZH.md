@@ -2,7 +2,7 @@
 
 [English](README.md) · [接口文档](docs/API_INTEGRATION_ZH.md) · [配置参考](CONFIGURATION.md)
 
-Applied Enhancements **1.1.9** 为 Minecraft 1.21.1 / NeoForge 提供 AE2 合成、
+Applied Enhancements **21.3.0.7** 为 Minecraft 1.21.1 / NeoForge 提供 AE2 合成、
 存储访问和样板终端增强，支持精确规划、循环 CPU 执行、共享批量投料与材料所有权
 事务，以及样板终端工具。
 
@@ -32,8 +32,8 @@ JEI 仍为可选，支持 19.27.0+；JEI 19.70.0.469 自身需要 NeoForge 21.1.
 ExtendedAE、AE2WTLib、AdvancedAE 和其他附属兼容均为可选；内部接口变化后的新版
 仍需实际运行验证。
 
-构建 `build/libs/appliedenhancements-1.1.9.jar` 后放入两端 mods，客户端和
-服务端使用相同构建和相同的总开关值，并完整重启两端。开启端要求本模组载荷协议 `12`，
+将 `appliedenhancements-21.3.0.7.jar` 放入客户端和服务端的 `mods` 目录。两端
+使用相同构建和相同的总开关值，并完整重启。开启端要求本模组载荷协议 `12`，
 关闭端不注册本模组的网络通道；模式不一致时无法连接。
 附属使用独立安装的公开 API，不嵌入本模组。
 
@@ -88,9 +88,6 @@ InfiniteStorageCellMarker；普通磁盘容量和 Long.MAX_VALUE 数量不代表
 ```powershell
 .\gradlew.bat clean build apiJavadoc --no-configuration-cache
 ```
-
-构建包含规划、精确数量、共享事务、退款、库存预留、无限识别、迁移、图布局与交互、
-双语翻译及终端 API 的单元回归。
 
 ## 已知限制
 

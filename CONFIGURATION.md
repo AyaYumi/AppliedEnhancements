@@ -2,7 +2,7 @@
 
 Minecraft 1.21.1 / NeoForge.
 
-Applied Enhancements **1.1.9** uses `config/appliedenhancements-common.toml`
+Applied Enhancements **21.3.0.7** uses `config/appliedenhancements-common.toml`
 in each instance.
 API integration: [English](docs/API_INTEGRATION.md) · [中文](docs/API_INTEGRATION_ZH.md)
 

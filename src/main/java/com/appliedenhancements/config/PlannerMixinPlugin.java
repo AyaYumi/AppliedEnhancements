@@ -3,15 +3,14 @@ package com.appliedenhancements.config;
 import java.util.List;
 import java.util.Set;
 import org.objectweb.asm.tree.ClassNode;
-import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
 /** One switch for all targets, including accessors, optional addon bridges and packet codecs. */
 public final class PlannerMixinPlugin implements IMixinConfigPlugin {
     @Override public void onLoad(String mixinPackage) {
-        LoggerFactory.getLogger("appliedenhancements").info("AE2 integration at startup: {}",
-                PlannerIntegration.enabled() ? "enabled" : "disabled (no mixins)");
+        // Capture the startup switch before mixin selection and the COMMON config load.
+        PlannerIntegration.enabled();
     }
 
     @Override public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {

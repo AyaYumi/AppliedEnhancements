@@ -138,9 +138,7 @@ public final class Config {
         AELIS_DIAGNOSTICS = builder
                 .comment(
                         "Enable diagnostics in integrations that read this compatibility setting.",
-                        "Applied Enhancements no longer emits temporary planning traces.",
                         "为读取此兼容配置的联动模组启用诊断日志。",
-                        "Applied Enhancements 已移除临时规划日志。",
                         "Default / 默认值: false")
                 .translation("appliedenhancements.config.aelis_diagnostics")
                 .define("enable_diagnostics", false);
