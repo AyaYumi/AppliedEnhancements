@@ -14,7 +14,19 @@ public final class PlannerMixinPlugin implements IMixinConfigPlugin {
     }
 
     @Override public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        return PlannerIntegration.enabled();
+        if (!PlannerIntegration.enabled()) return false;
+        // Missing @Pseudo targets still emit a warning during Mixin's class lookup.
+        // Check the game loader's class resources without loading any addon classes.
+        if (targetClassName.startsWith("com.neuvillette.ae2ct.")
+                || targetClassName.startsWith("net.pedroksl.advanced_ae.")
+                || targetClassName.startsWith("com.sorrowmist.useless.")
+                || targetClassName.startsWith("de.mari_023.ae2wtlib.")
+                || targetClassName.startsWith("com.mrcrayfish.configured.")
+                || targetClassName.startsWith("com.glodblock.github.extendedae.")) {
+            return Thread.currentThread().getContextClassLoader()
+                    .getResource(targetClassName.replace('.', '/') + ".class") != null;
+        }
+        return true;
     }
 
     @Override public String getRefMapperConfig() { return null; }

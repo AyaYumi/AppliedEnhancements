@@ -4,7 +4,7 @@
 
 [大整数 CPU 执行](#大整数-cpu-执行) · [共享投料事务](#共享投料事务)
 
-适用于 Minecraft `1.21.1` 的 Applied Enhancements `1.1.9` 默认使用 AE2 `19.2.18`，声明 `[19.2.17,)` 依赖范围，
+适用于 Minecraft `1.21.1` 的 Applied Enhancements `21.3.0.7` 默认使用 AE2 `19.2.18`，声明 `[19.2.17,)` 依赖范围，
 公开 API 使用 AE2 类型；CPU 显示内部钩子属于
 独立兼容实现，依赖更新后仍需实际运行验证。
 
@@ -39,7 +39,7 @@
 | Java | `21` | 编译与运行目标 |
 | NeoForge | `21.1.248` | 开发运行环境，声明范围 `[21.1.220,)` |
 | Applied Energistics 2 | `19.2.18` | 声明范围：`[19.2.17,)`；公共接口直接引用 AE2 类型 |
-| Applied Enhancements | `1.1.9` | 本文档对应版本 |
+| Applied Enhancements | `21.3.0.7` | 本文档对应版本 |
 
 BigInteger 计划不做统一 CPU 能力预检。long 投影饱和不会强制 `simulation()`，也不会改写 CPU 的提交结果。服务端接入方应通过 `AelisExactCraftingPlanApi.read(plan)` 读取精确数量；`AelisCycleExecutionApi.copyMetadata` 会保留这些字段。旧名 `isPreviewOnly` 现在只表示投影发生饱和。标准 long 字段仍是投影，未适配 CPU 接受订单不代表已支持完整 BigInteger 执行。
 
@@ -91,10 +91,10 @@ dependencies {
     compileOnly "org.appliedenergistics:appliedenergistics2:19.2.18"
 
     // 仅用于编译，不要把 Applied Enhancements 打入自己的 JAR。
-    compileOnly files("libs/appliedenhancements-1.1.9.jar")
+    compileOnly files("libs/appliedenhancements-21.3.0.7.jar")
 
     // 只有需要在开发运行环境中联调时才添加。
-    runtimeOnly files("libs/appliedenhancements-1.1.9.jar")
+    runtimeOnly files("libs/appliedenhancements-21.3.0.7.jar")
 }
 ```
 
@@ -104,7 +104,7 @@ dependencies {
 [[dependencies.yourmod]]
 modId="appliedenhancements"
 type="required"
-versionRange="[1.1.9,)"
+versionRange="[21.3.0.7,)"
 ordering="AFTER"
 side="BOTH"
 ```
@@ -115,7 +115,7 @@ side="BOTH"
 [[dependencies.yourmod]]
 modId="appliedenhancements"
 type="optional"
-versionRange="[1.1.9,)"
+versionRange="[21.3.0.7,)"
 ordering="AFTER"
 side="BOTH"
 ```

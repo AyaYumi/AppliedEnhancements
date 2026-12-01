@@ -2,7 +2,7 @@
 
 Minecraft 1.21.1 / NeoForge.
 
-Applied Enhancements **1.1.9** uses `config/appliedenhancements-common.toml`
+Applied Enhancements **21.3.0.7** uses `config/appliedenhancements-common.toml`
 in each instance.
 API integration: [English](docs/API_INTEGRATION.md) · [中文](docs/API_INTEGRATION_ZH.md)
 
@@ -136,7 +136,8 @@ Old split/pre-AELIS options migrate to the current functional sections with back
 Old numeric order settings migrate to the three-state mode. With the master on,
 the Configured compatibility patch preserves unchanged nested settings when saving.
 
-The diagnostics compatibility setting defaults off. Recoverable warnings report
+The diagnostics compatibility setting defaults off. Uninstalled optional addons
+do not produce missing-class warnings from this mod. Recoverable warnings report
 the exception in one line. Faults are limited to one message per category per
 minute, with separate rolling budgets of eight warnings and four errors per
 minute across all machines. Category history is
@@ -200,5 +201,6 @@ AELIS 的详细阶段和实际进度受 `crafting.enable_progress_display` 控�
 
 无限元件通过标签、运行标记或明确兼容来源识别；普通大容量元件不会因数字很大
 被视为无限。修改已有节后重启，旧配置迁移会保存备份。诊断选项供兼容联动读取。
-可恢复的警告使用单行异常摘要，同类故障每分钟最多记录一次。所有机器共用每分钟
+未安装可选附属时，本模组不会输出对应的缺类警告。可恢复的警告使用单行异常摘要，
+同类故障每分钟最多记录一次。所有机器共用每分钟
 最多 8 条警告、4 条错误的独立滚动限额。
