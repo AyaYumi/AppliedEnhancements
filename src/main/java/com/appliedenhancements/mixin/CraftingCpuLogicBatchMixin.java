@@ -1,9 +1,12 @@
 package com.appliedenhancements.mixin;
 
 import java.util.ArrayDeque;
+import java.util.IdentityHashMap;
+import java.util.Map;
 
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -27,6 +30,9 @@ import com.appliedenhancements.runtime.AelisCycleRuntimePreparation;
 import com.appliedenhancements.runtime.DataEnergisticsOrderCompletion;
 import com.appliedenhancements.runtime.CraftingAmountProjection;
 import com.appliedenhancements.runtime.NativeCpuReturnReservation;
+import com.appliedenhancements.runtime.NativeCycleDispatchProgress;
+import com.appliedenhancements.runtime.NativeCycleInputBudget;
+import com.appliedenhancements.runtime.NativeCycleTaskWindow;
 
 import appeng.api.config.Actionable;
 import appeng.api.crafting.IPatternDetails;
@@ -64,6 +70,7 @@ public abstract class CraftingCpuLogicBatchMixin {
 
     @Shadow
     @Final
+    @Mutable
     private ListCraftingInventory inventory;
 
     @Shadow
@@ -72,6 +79,8 @@ public abstract class CraftingCpuLogicBatchMixin {
 
     @Shadow
     public abstract void cancel();
+
+    @Shadow public abstract long insert(AEKey what, long amount, Actionable mode);
 
     @Shadow
     private void finishJob(boolean success) { throw new AssertionError(); }
@@ -88,6 +97,12 @@ public abstract class CraftingCpuLogicBatchMixin {
     private AelisCycleRuntimeController appliedenhancements$cycleRuntime;
 
     @Unique private int appliedenhancements$dispatchDepth;
+    @Unique private ExecutingCraftingJob appliedenhancements$windowJob;
+    @Unique private NativeCycleTaskWindow appliedenhancements$window;
+    @Unique private IdentityHashMap<IPatternDetails, NativeCycleInputBudget> appliedenhancements$budgets;
+    @Unique private NativeCycleDispatchProgress appliedenhancements$pass;
+    @Unique private NativeCycleTaskWindow.Attempt appliedenhancements$attempt;
+    @Unique private ListCraftingInventory appliedenhancements$durableStock;
 
     @ModifyVariable(method = "trySubmitJob", at = @At("HEAD"), argsOnly = true)
     private ICraftingPlan appliedenhancements$prepareCyclePlan(ICraftingPlan plan) {
@@ -121,7 +136,11 @@ public abstract class CraftingCpuLogicBatchMixin {
                 int executed;
                 appliedenhancements$dispatchDepth++;
                 try {
-                    executed = original.call(maxPatterns, craftingService, energyService, level);
+                    var runtime = appliedenhancements$cycleRuntime;
+                    if (appliedenhancements$dispatchDepth > 1 && runtime != null) return 0;
+                    executed = job != null && runtime != null && runtime.hasActiveSeedProtection()
+                            ? appliedenhancements$dispatchWindow(runtime, maxPatterns, craftingService, energyService, level, original)
+                            : original.call(maxPatterns, craftingService, energyService, level);
                 } finally {
                     appliedenhancements$dispatchDepth--;
                 }
@@ -137,6 +156,58 @@ public abstract class CraftingCpuLogicBatchMixin {
                 }
             }
         }
+    }
+
+    @Unique
+    private int appliedenhancements$dispatchWindow(AelisCycleRuntimeController runtime, int maxPatterns,
+            CraftingService service, IEnergyService energy, Level level, Operation<Integer> execute) {
+        var owner = job;
+        var access = (ExecutingCraftingJobCycleAccessor) owner;
+        if (appliedenhancements$windowJob != owner) {
+            appliedenhancements$window = new NativeCycleTaskWindow(access, runtime);
+            appliedenhancements$budgets = new IdentityHashMap<>();
+            appliedenhancements$windowJob = owner;
+        }
+        var candidates = appliedenhancements$window.candidates();
+        for (IPatternDetails pattern; (pattern = candidates.next()) != null;) {
+            var definition = pattern.getDefinition();
+            var active = runtime.currentStep().orElse(null);
+            if (active != null && !active.patternDefinition().equals(definition)) active = null;
+            var budget = appliedenhancements$budgets.computeIfAbsent(pattern,
+                    p -> new NativeCycleInputBudget(p, runtime.plan().protectedKeys()));
+            var stock = inventory;
+            long limit = budget.limit(runtime, active, stock.list);
+            try (var attempt = appliedenhancements$window.open(pattern, limit == 0 ? 1 : limit)) {
+                if (attempt.quota() == 0) continue;
+                ListCraftingInventory allocated = null;
+                if (limit == 0) {
+                    allocated = NativeCycleInputBudget.allocateOne(runtime, definition, pattern, stock, level);
+                    if (allocated == null) continue;
+                    appliedenhancements$durableStock = stock;
+                    inventory = allocated;
+                }
+                var pass = new NativeCycleDispatchProgress(runtime, active != null);
+                appliedenhancements$attempt = attempt;
+                appliedenhancements$pass = pass;
+                int operations;
+                try {
+                    operations = execute.call(maxPatterns, service, energy, level);
+                } finally {
+                    appliedenhancements$pass = null;
+                    appliedenhancements$attempt = null;
+                    inventory = stock;
+                    appliedenhancements$durableStock = null;
+                    if (allocated != null) NativeCycleInputBudget.returnUnused(allocated, stock);
+                    try {
+                        if (job == owner) pass.reconcile(attempt.used());
+                    } finally {
+                        pass.release(job == owner ? access.appliedenhancements$getWaitingFor() : null, stock, this::insert);
+                    }
+                }
+                if (job != owner || operations != 0 || attempt.used() != 0) return operations;
+            }
+        }
+        return 0;
     }
 
     @WrapOperation(method = "executeCrafting", require = 0, at = @At(value = "INVOKE",
@@ -229,6 +300,12 @@ public abstract class CraftingCpuLogicBatchMixin {
         return extracted;
     }
 
+    @Unique
+    private Map<IPatternDetails, ?> appliedenhancements$displayTasks() {
+        return job == appliedenhancements$windowJob && appliedenhancements$window != null
+                ? appliedenhancements$window.fullTasks() : ((ExecutingCraftingJobCycleAccessor) job).appliedenhancements$getTasks();
+    }
+
     @Inject(method = "getPendingOutputs", at = @At("HEAD"), cancellable = true)
     private void appliedenhancements$saturatePendingOutputs(
             AEKey template, CallbackInfoReturnable<Long> callback) {
@@ -237,8 +314,7 @@ public abstract class CraftingCpuLogicBatchMixin {
             return;
         }
         long count = 0;
-        for (var task : ((ExecutingCraftingJobCycleAccessor) job)
-                .appliedenhancements$getTasks().entrySet()) {
+        for (var task : appliedenhancements$displayTasks().entrySet()) {
             long taskCount = ((ExecutingCraftingTaskProgressAccessor) task.getValue())
                     .appliedenhancements$getValue();
             for (var output : task.getKey().getOutputs()) {
@@ -257,6 +333,7 @@ public abstract class CraftingCpuLogicBatchMixin {
     private void appliedenhancements$saturateAllDisplayedItems(
             KeyCounter output, CallbackInfo callback) {
         appliedenhancements$mergeDisplayedItems(output, inventory.list);
+        if (appliedenhancements$durableStock != null) appliedenhancements$mergeDisplayedItems(output, appliedenhancements$durableStock.list);
         if (job == null) {
             callback.cancel();
             return;
@@ -264,7 +341,7 @@ public abstract class CraftingCpuLogicBatchMixin {
         var jobAccess = (ExecutingCraftingJobCycleAccessor) job;
         appliedenhancements$mergeDisplayedItems(
                 output, jobAccess.appliedenhancements$getWaitingFor().list);
-        for (var task : jobAccess.appliedenhancements$getTasks().entrySet()) {
+        for (var task : appliedenhancements$displayTasks().entrySet()) {
             long taskCount = ((ExecutingCraftingTaskProgressAccessor) task.getValue())
                     .appliedenhancements$getValue();
             for (var stack : task.getKey().getOutputs()) {
@@ -293,6 +370,10 @@ public abstract class CraftingCpuLogicBatchMixin {
             Actionable mode,
             Operation<Long> original) {
         var runtime = appliedenhancements$cycleRuntime;
+        var pass = appliedenhancements$pass;
+        if (pass != null && job == appliedenhancements$windowJob && job != null) {
+            return pass.receive(((ExecutingCraftingJobCycleAccessor) job).appliedenhancements$getWaitingFor(), what, amount, mode);
+        }
         var waiting = runtime == null || job == null ? null
                 : ((ExecutingCraftingJobCycleAccessor) job).appliedenhancements$getWaitingFor();
         long before = waiting == null || what == null ? 0 : waiting.list.get(what);
@@ -359,17 +440,33 @@ public abstract class CraftingCpuLogicBatchMixin {
         return retained + forwarded;
     }
 
+    @WrapMethod(method = "writeToNBT")
+    private void appliedenhancements$saveFullTaskList(CompoundTag data, HolderLookup.Provider registries, Operation<Void> original) {
+        if (appliedenhancements$dispatchDepth > 0 && job == appliedenhancements$windowJob && appliedenhancements$window != null) {
+            appliedenhancements$window.withFullTasks(() -> original.call(data, registries));
+        } else {
+            original.call(data, registries);
+        }
+    }
+
     @Inject(method = "writeToNBT", at = @At("RETURN"))
     private void appliedenhancements$writeCycleRuntime(
             CompoundTag data,
             HolderLookup.Provider registries,
             CallbackInfo callback) {
-        if (appliedenhancements$cycleRuntime != null
-                && appliedenhancements$cycleRuntime.hasActiveSeedProtection()) {
-            data.put(
-                    APPLIEDENHANCEMENTS_CYCLE_RUNTIME_TAG,
-                    AelisCycleExecutionApi.writeRuntime(
-                            appliedenhancements$cycleRuntime, registries));
+        var runtime = appliedenhancements$cycleRuntime;
+        var pass = job == appliedenhancements$windowJob ? appliedenhancements$pass : null;
+        if (runtime != null && (pass != null || runtime.hasActiveSeedProtection())) {
+            if (pass != null) runtime = pass.checkpoint(appliedenhancements$attempt.used());
+            var cycle = AelisCycleExecutionApi.writeRuntime(runtime, registries);
+            if (pass != null) pass.writeEarly(cycle, registries);
+            data.put(APPLIEDENHANCEMENTS_CYCLE_RUNTIME_TAG, cycle);
+        }
+        if (appliedenhancements$durableStock != null) {
+            var combined = new ListCraftingInventory(key -> {});
+            combined.list.addAll(appliedenhancements$durableStock.list);
+            combined.list.addAll(inventory.list);
+            data.put("inventory", combined.writeToNBT(registries));
         }
     }
 
@@ -390,6 +487,17 @@ public abstract class CraftingCpuLogicBatchMixin {
                     "Cancelling AE2 crafting job because its AELIS cycle runtime state is invalid");
             cancel();
         } else if (hasRuntime) {
+            var cycle = data.getCompound(APPLIEDENHANCEMENTS_CYCLE_RUNTIME_TAG);
+            if (cycle.contains("nativeEarlyReturns")) {
+                var early = new NativeCycleDispatchProgress(appliedenhancements$cycleRuntime, false);
+                early.readEarly(cycle, registries);
+                appliedenhancements$dispatchDepth++;
+                try {
+                    early.release(((ExecutingCraftingJobCycleAccessor) job).appliedenhancements$getWaitingFor(), inventory, this::insert);
+                } finally {
+                    appliedenhancements$dispatchDepth--;
+                }
+            }
             appliedenhancements$cycleRuntime = AelisCycleRuntimePreparation.prepareNative(
                     appliedenhancements$cycleRuntime, job, cluster.getLevel());
         }
@@ -416,6 +524,9 @@ public abstract class CraftingCpuLogicBatchMixin {
     private void appliedenhancements$clearCycleRuntime(
             boolean success, CallbackInfo callback) {
         appliedenhancements$cycleRuntime = null;
+        appliedenhancements$windowJob = null;
+        appliedenhancements$window = null;
+        appliedenhancements$budgets = null;
     }
 
 }

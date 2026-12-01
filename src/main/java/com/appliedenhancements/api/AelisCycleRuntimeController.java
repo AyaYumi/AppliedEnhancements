@@ -17,7 +17,8 @@ public final class AelisCycleRuntimeController {
     private int stepIndex;
     private BigInteger remainingCrafts;
 
-    int stepIndex() {
+    /** Zero-based dispatch cursor; equal to the step count while awaiting final returns. */
+    public int stepIndex() {
         return stepIndex;
     }
 

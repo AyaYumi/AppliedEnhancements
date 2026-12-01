@@ -363,6 +363,8 @@ if (cyclePlan != null) {
 
 `AelisCycleExecutionPlan.seedPolicy()` selects cross-order behavior. `PRESERVE_MINIMUM` keeps `minimumSeeds()` active after the compressed schedule; `MAX_THROUGHPUT` does not reserve a post-order seed floor. Phase-aware execution still waits for tracked cycle outputs under either policy.
 
+On the native AE2 CPU, a cycle scheduling pass exposes one eligible pattern and a craft quota, not the full job. Batch executors may keep their own acceleration if they honor that task count, take the advertised inputs from the CPU inventory supplied for this pass, post native waiting outputs, and debit the task only on acceptance. Do not cache a task or inventory across passes. The CPU accounts for the actual debit without counting provider API commits twice. When substitute costs cannot prove a safe bulk limit, only one guarded recipe's inputs are made available. Ordinary jobs are unchanged. Executors using a private task or return ledger still need explicit integration.
+
 While a runtime has active seed protection:
 
 - only `currentStep()` is an eligible cycle pattern;
