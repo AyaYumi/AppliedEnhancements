@@ -11,6 +11,32 @@ implementation and require runtime verification after dependency changes.
 
 This guide covers dependency declarations, public APIs, registration, and client and server integration for NeoForge mod authors.
 
+## Startup mode and API calls
+
+`crafting.aelis.enable_automatic_planner` in `config/appliedenhancements-common.toml`
+is the startup master switch for **all** Applied Enhancements effects on AE2.
+It defaults to `false`. Set the same value on client and server and restart
+both; a config reload cannot install or remove class patches. Enabled peers
+require the mod's payloads; off peers register none. Mixed modes cannot connect.
+Off, neither AE2 classes nor their packet codecs are patched by this mod. Finish
+or cancel active AELIS jobs **before** switching off: there is no migration that
+converts a running CPU job or rewrites its saved state for native AE2.
+
+The public Java classes remain present. Pure data types, read-only quantity and
+metadata queries, and registration snapshots remain usable. An explicit call,
+interface implementation, tag or registration cannot opt native AE2 back in:
+
+| Call in off mode | Contract |
+|---|---|
+| `AelisCraftingPlanner.tryExecute` or legacy `MaxFastCraftingPlanner.tryExecute` | `applied()` is false and `shouldFallback()` is true (diagnostic: `integration_disabled`). No error, branch failure, callback or change to the supplied tree, inventory or missing counter. Continue the host's original planning path. |
+| `AelisExactCraftingService.begin` (either overload) | Throws `IllegalStateException` **synchronously**, before producing a future or starting a job, even for zero or a long-sized amount. For a native request that fits, call AE2's `ICraftingService` yourself; no exact request is silently narrowed. |
+| `AelisCycleExecutionApi.preparePlan`, `attachToPlan`, `attachExecutionMetadata`, `copyMetadata` | Return the supplied plan unchanged (`copyMetadata` returns the target). No wrapper, metadata attachment or native CPU capability is installed. Extraction helpers use the original inventory; native dispatch gets no cycle limits, progress accounting or provider callbacks from this mod. |
+| Terminal, pattern and item actions | Registrations can still be recorded and listed, but terminal `supports` is false. These integrations do not call resolvers, menu providers or AE2's pattern decoder. Quick Move cannot be enabled and `paste` returns false. `PatternBatchMoveApi.requestMove` sends nothing; `execute` returns a failed `Result` (`Failure.INVALID_MENU`, zero moved). |
+
+The rest of the guide describes **enabled mode** unless noted. See the
+[configuration and impact inventory](../CONFIGURATION.md#what-the-master-switch-covers)
+for the planning, CPU/save, storage, UI, networking and optional-mod hooks.
+
 ## Compatibility baseline
 
 | Component | Version / validation baseline | Notes |
@@ -45,7 +71,7 @@ The following are implementation details and do not carry source or binary compa
 
 ## Exact planning and metadata
 
-Call `AelisExactCraftingService.begin` on the server thread, then wait asynchronously for the result. There is no 256-digit API limit. Non-positive amounts become empty orders. `REPORT_MISSING_ITEMS` and `CRAFT_LESS` are accepted; reduced native attempts use their own exact request context.
+With integration enabled, call `AelisExactCraftingService.begin` on the server thread, then wait asynchronously for the result. There is no 256-digit API limit. Non-positive amounts become empty orders. `REPORT_MISSING_ITEMS` and `CRAFT_LESS` are accepted; reduced native attempts use their own exact request context.
 
 ```java
 var request = AelisCraftingRequest.of(outputKey, new BigInteger("10000000000000000000"));
@@ -61,7 +87,7 @@ The immutable snapshot exposes final output, bytes, crafted/missing/stored/infin
 
 When `Result.shouldFallback()` is true, `fallbackCategory()` supplies a stable `AelisFallbackReason` instead of requiring string parsing. Unknown details map to `OTHER`, errors to `INTERNAL_ERROR`, and success or branch failure to `NONE`. Both the AELIS and legacy MaxFast results expose this query; diagnostic text remains available.
 
-Disabling automatic AELIS leaves ordinary AE2 calculations native. Explicit planner API calls still enable the relevant extensions, and explicit exact service calls work independently of `enable_big_integer_planning`. Existing service overloads and quantity getters remain available.
+`crafting.aelis.enable_big_integer_planning` is a narrower preference: with the master on, disabling it changes automatic AELIS arithmetic, not the precision of an explicit exact service request. It cannot enable exact service calls when the master is off.
 
 ## Development dependency
 
@@ -147,7 +173,7 @@ The main integration types are listed below; exact request and metadata types ar
 | Batch movement | Register server handlers during Common Setup; call `requestMove` on the client or `execute` on the server | There is no public result callback or future. Observe authoritative menu updates, or provide your own result protocol |
 | Infinite-cell item tag | Load server data-pack tags and query after tags are available | Minecraft synchronizes item tags. The Java marker interface is a local type capability, not a synchronization mechanism |
 
-Use the same Applied Enhancements build on the client and server. The internal payload protocol is `11`. Built-in packets synchronize feature settings, calculation progress, planner labels, exact material and storage totals, and an on-demand crafting graph of up to 512 material nodes, 2048 edges and 512 KiB. The graph serves the plan screen. Exact pattern counts, registrations and CPU execution state stay on the server.
+Use the same Applied Enhancements build and startup mode on both sides. **Enabled mode requires payload protocol `12`.** It synchronizes feature settings, calculation progress, planner labels, exact material and storage totals, and an on-demand crafting graph of up to 512 material nodes, 2048 edges and 512 KiB. Exact pattern counts, registrations and CPU execution state stay on the server. **Off mode registers no mod channels and leaves AE2's own `CraftingStatus` encoding and traffic unchanged.**
 
 Registration APIs expose immutable snapshots but no unregister or replace operation. Do not register again on world load, screen opening, or every connection. Planner callbacks run in the calculation's context, possibly on worker threads; schedule UI or world work onto its owning thread.
 
@@ -163,7 +189,7 @@ Use `AelisCraftingPlanner` for new development. When migrating source, update th
 
 ### Core rules
 
-- Applied Enhancements' automatic planner integration is disabled by default, but public API calls are independent of `crafting.aelis.enable_automatic_planner`.
+- Explicit and automatic AELIS planning both require the startup master. A loaded mod or a constructed planner is not evidence that AE2's integration is enabled; handle `shouldFallback()`.
 - Create one `AelisCraftingPlanner` instance for each AE2 crafting calculation.
 - The same instance may be reused for the real and simulated attempts of that calculation.
 - Planner instances are not thread-safe and must not be shared across calculation roots or parallel threads.
@@ -313,13 +339,13 @@ and server builds aligned.
 
 ### Planner provenance and cycle metadata for direct API calls
 
-Successful API planning preserves the `AELIS` source label for both ordinary and cyclic plans, including when automatic integration is disabled.
+With the master on, a successful explicit request preserves the `AELIS` source label for ordinary and cyclic plans. A disabled-mode fallback does not label or modify a native plan.
 
 For terminal orders above `Long.MAX_VALUE`, pass the AE2 calculation root and the current attempt's `long` amount to `tryExecute`. The call matching the original request uses the terminal's full `BigInteger` quantity. A successful plan carries the exact output, material quantities, and byte estimate. Native fallback and reduced AE2 attempts use the amount supplied by the host for that attempt.
 
 When the requested output is also a cycle's startup seed, the solver may borrow only the proven missing startup amount from stock hidden by AE2's output-ignore operation. The borrowed amount is recorded as real plan input and must be returned in addition to the requested new output under both `PRESERVE_MINIMUM` and `MAX_THROUGHPUT`. Ordinary recipes still ignore existing output stock. Rejected branches and unsuccessful attempts restore borrowed inventory and extraction accounting; missing real seeds or other materials still prevent submission.
 
-Direct API calls can produce cyclic plans, preserve seeds, and submit to supported CPUs while automatic integration is disabled. Use the overload accepting `ICraftingService` when recursion-hidden candidates must be recovered:
+In enabled mode, direct API calls can produce cyclic plans, preserve seeds and submit to supported CPUs. Use the overload accepting `ICraftingService` when recursion-hidden candidates must be recovered:
 
 ```java
 var planner = AelisCraftingPlanner.createConfigured(
@@ -348,11 +374,11 @@ ICraftingPlan replacement = buildReplacementPlan(plan);
 replacement = AelisCycleExecutionApi.copyMetadata(plan, replacement);
 ```
 
-Always use the returned plan: custom implementations may be wrapped. These methods preserve the source cycle schedule, seed policy, exact material/task/output metadata and planner path. The target retains its native accounting fields; exact metadata and normalized task projections remain authoritative for extended execution. Quantity wrappers around cyclic patterns are unwrapped and their factors are restored to firing counts; ordinary wrappers are retained. Replan if cyclic structure or counts change. Neither method enables automatic planning or manual inventory reservations.
+Always use the returned plan: custom implementations may be wrapped in enabled mode. These methods preserve the source cycle schedule, seed policy, exact material/task/output metadata and planner path. The target retains its native accounting fields; exact metadata and normalized task projections remain authoritative for extended execution. Quantity wrappers around cyclic patterns are unwrapped and their factors are restored to firing counts; ordinary wrappers are retained. Replan if cyclic structure or counts change. These calls do not acquire manual inventory reservations or override the master switch.
 
 ## 2. Cycle-aware CPU execution
 
-AE2's native CPU and AdvancedAE quantum CPUs are supported automatically. A custom `ICraftingCPU` that can receive AELIS cycle plans must implement `AelisCycleAwareCpu` and use the public runtime metadata:
+In enabled mode, AE2's native CPU and AdvancedAE quantum CPUs are supported automatically. A custom `ICraftingCPU` that can receive AELIS cycle plans must implement `AelisCycleAwareCpu` and use the public runtime metadata:
 
 ```java
 var cyclePlan = AelisCycleExecutionApi.getPlan(plan).orElse(null);
@@ -524,7 +550,7 @@ public final class ExampleInfiniteInventory
 }
 ```
 
-With `storage.infinite.enable_listing_limit_bypass` enabled, the marker opts the cell into unlimited extraction and infinite planning supply for keys it permits extracting. A simulation probe through the mounted wrapper preserves key and source checks; actual extraction does not deplete the marked backing cell. Listings retain the compact `9.2E` sentinel. Disabling the option restores original behavior; unmarked finite cells are never inferred to be infinite from their amounts.
+With both the master and `storage.infinite.enable_listing_limit_bypass` enabled, the marker opts the cell into unlimited extraction and infinite planning supply for keys it permits extracting. A simulation probe through the mounted wrapper preserves key and source checks; actual extraction does not deplete the marked backing cell. Listings retain the compact `9.2E` sentinel. Turning off just the bypass preserves the cell's original supply rules; unmarked finite cells are never inferred to be infinite from their amounts.
 
 ## 4. Third-party encoded patterns and pattern filters
 
@@ -729,7 +755,7 @@ Disabling the session clears selection and the cut buffer. `clear()` clears buff
 
 ## 8. Network-item context-menu extensions
 
-Starting with `1.0.5`, built-in item-action menus use their own configurable binding, **Open Item Actions Menu**, defaulting to **Alt + right-click**. Pattern Quick Move Cut/Paste uses **Open Pattern Quick Move Menu**, defaulting to **right-click**. Both bindings honor NeoForge modifiers and GUI context. The old shared binding is retained for pattern Quick Move, so a saved right-click mapping does not overwrite the new item-action default. Compatible registered screens receive this separation automatically; registering menu entries does not change either binding. Custom screens own their input routing and must keep the two actions separate. The split retains public API signatures; the current overall build uses payload protocol `11`.
+Starting with `1.0.5`, built-in item-action menus use their own configurable binding, **Open Item Actions Menu**, defaulting to **Alt + right-click**. Pattern Quick Move Cut/Paste uses **Open Pattern Quick Move Menu**, defaulting to **right-click**. Both bindings honor NeoForge modifiers and GUI context. The old shared binding is retained for pattern Quick Move, so a saved right-click mapping does not overwrite the new item-action default. In enabled mode compatible registered screens receive this separation automatically; registering menu entries does not change either binding. Custom screens own their input routing and must keep the two actions separate. No built-in key bindings or menu actions are installed in off mode.
 
 Register entry providers during Client Setup:
 
@@ -813,6 +839,7 @@ Custom CPUs must verify their real admission, rollback and cancellation boundari
 
 - [ ] Imports are limited to the stable API packages.
 - [ ] Optional compatibility classes cannot load when Applied Enhancements is absent.
+- [ ] Disabled startup uses native AE2 planning, menus, saves and traffic even when the addon calls the public API. Enabled startup is tested separately with matching client and server settings.
 - [ ] Client APIs are referenced only from client classes and Client Setup.
 - [ ] Registration IDs use the integrating mod's namespace and are unique.
 - [ ] AELIS planner instances are not shared across calculations or threads.

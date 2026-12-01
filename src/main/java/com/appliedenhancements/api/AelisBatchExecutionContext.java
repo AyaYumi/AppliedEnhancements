@@ -3,6 +3,7 @@ package com.appliedenhancements.api;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.crafting.inv.ICraftingInventory;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.AelisCycleDispatch;
 import com.appliedenhancements.runtime.AelisCycleDispatchScope;
 import java.math.BigInteger;
@@ -11,6 +12,8 @@ import java.util.Objects;
 /**
  * One CPU extraction attempt, shared by the first recipe, batch expansion and rollback.
  * Acquire inside the CPU's scheduling scope; do not reuse for another pattern/attempt.
+ * With integration disabled, the original inventory is exposed and dispatches do
+ * not limit crafts or advance a cycle, even if the caller supplies a runtime.
  */
 public final class AelisBatchExecutionContext {
     private static final ThreadLocal<Dispatch> DISPATCH = new ThreadLocal<>();
@@ -36,7 +39,7 @@ public final class AelisBatchExecutionContext {
     /** Explicit runtime entry point for independent CPUs that do not use the native scheduling scope. */
     public static AelisBatchExecutionContext acquire(AelisCycleRuntimeController runtime,
             AEKey pattern, ICraftingInventory source) {
-        return new AelisBatchExecutionContext(runtime, pattern, source);
+        return new AelisBatchExecutionContext(PlannerIntegration.enabled() ? runtime : null, pattern, source);
     }
 
     /** Null means this pattern cannot currently execute. */
@@ -53,6 +56,7 @@ public final class AelisBatchExecutionContext {
      * dispatch withdraws its expected production while preserving returns for earlier work.
      */
     public Dispatch beginDispatch(KeyCounter[] inputs, long crafts) {
+        if (!PlannerIntegration.enabled()) return Dispatch.INACTIVE;
         if (crafts <= 0 || crafts > maximumCrafts) {
             throw new IllegalStateException("Batch exceeds the current cycle execution step");
         }
@@ -62,6 +66,7 @@ public final class AelisBatchExecutionContext {
     /** Native provider hooks share an enclosing batch transaction, avoiding double advancement. */
     public static Dispatch beginProviderDispatch(AelisCycleRuntimeController runtime,
             AEKey pattern, KeyCounter[] inputs) {
+        if (!PlannerIntegration.enabled()) return Dispatch.INACTIVE;
         if (matches(runtime, pattern, inputs)) return new Dispatch(DISPATCH.get());
         long crafts = AelisCycleDispatch.dispatchedProviderPush(runtime, pattern, inputs);
         return begin(runtime, pattern, inputs, crafts == 0 ? 1 : crafts);
@@ -91,7 +96,7 @@ public final class AelisBatchExecutionContext {
                 return new Dispatch(runtime, pattern, inputs, crafts);
             }
         }
-        return new Dispatch();
+        return Dispatch.INACTIVE;
     }
 
     /** API committers call this as soon as their delivery reports durable ownership. */
@@ -101,6 +106,7 @@ public final class AelisBatchExecutionContext {
     }
 
     public static final class Dispatch implements AutoCloseable {
+        private static final Dispatch INACTIVE = new Dispatch(null);
         private final AelisCycleRuntimeController runtime;
         private final AEKey pattern;
         private final KeyCounter[] inputs;
@@ -111,10 +117,6 @@ public final class AelisBatchExecutionContext {
         private final Dispatch owner;
         private boolean accepted;
         private boolean closed;
-
-        private Dispatch() {
-            this(null);
-        }
 
         private Dispatch(Dispatch owner) {
             runtime = null; pattern = null; inputs = null; previous = null;
@@ -136,15 +138,14 @@ public final class AelisBatchExecutionContext {
         }
 
         public void accepted() {
-            accepted = true;
+            if (runtime != null) accepted = true;
             if (owner != null) owner.accepted();
         }
 
         @Override
         public void close() {
-            if (closed) return;
+            if (runtime == null || closed) return;
             closed = true;
-            if (runtime == null) return;
             try {
                 if (!accepted) runtime.rejectDispatch(previousStep, previousRemaining, crafts);
             } finally {

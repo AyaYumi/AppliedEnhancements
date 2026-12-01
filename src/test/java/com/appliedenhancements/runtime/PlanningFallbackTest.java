@@ -9,37 +9,32 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class PlanningFallbackTest {
-    @Test void outOfOrderAndRepeatedScopeClosesKeepTheActiveInnerScope() throws Exception {
-        var field = CraftingPlannerIntervention.class.getDeclaredField("EXPLICIT");
-        field.setAccessible(true);
-        var scopes = (ThreadLocal<?>) field.get(null);
-        var outer = CraftingPlannerIntervention.openExplicit();
-        var inner = CraftingPlannerIntervention.openExplicit();
-        assertDoesNotThrow(outer::close);
-        assertSame(inner, scopes.get());
-        assertDoesNotThrow(inner::close);
-        assertNull(scopes.get());
-        assertDoesNotThrow(inner::close);
+    @Test void outOfOrderAndRepeatedScopeClosesKeepTheActiveInnerScope() {
+        var outer = CraftingPlannerIntervention.openPlanning();
+        var inner = CraftingPlannerIntervention.openPlanning();
+        outer.close();
+        assertTrue(CraftingPlannerIntervention.stagesMissing());
+        inner.close();
+        assertFalse(CraftingPlannerIntervention.stagesMissing());
+        inner.close();
+        assertFalse(CraftingPlannerIntervention.stagesMissing());
     }
 
     @Test void aForeignCloseCannotClearTheOwnerOrTheForeignThreadScope() throws Exception {
-        var field = CraftingPlannerIntervention.class.getDeclaredField("EXPLICIT");
-        field.setAccessible(true);
-        var scopes = (ThreadLocal<?>) field.get(null);
-        var owner = CraftingPlannerIntervention.openExplicit();
+        var owner = CraftingPlannerIntervention.openPlanning();
         var failed = new java.util.concurrent.atomic.AtomicReference<Throwable>();
         var thread = new Thread(() -> {
-            try (var own = CraftingPlannerIntervention.openExplicit()) {
+            try (var own = CraftingPlannerIntervention.openPlanning()) {
                 owner.close();
-                assertSame(own, scopes.get());
+                assertTrue(CraftingPlannerIntervention.stagesMissing());
             } catch (Throwable failure) { failed.set(failure); }
         });
         thread.start();
         thread.join();
         assertNull(failed.get());
-        assertSame(owner, scopes.get());
+        assertTrue(CraftingPlannerIntervention.stagesMissing());
         owner.close();
-        assertNull(scopes.get());
+        assertFalse(CraftingPlannerIntervention.stagesMissing());
     }
 
     @Test void incompatibleOptionalTreeUsesNativeBuildAndTooltip() {
@@ -48,6 +43,7 @@ class PlanningFallbackTest {
         assertSame(tooltip, assertDoesNotThrow(() -> ExactCraftingTree.tooltip(new Object(), 0, 0, tooltip)));
     }
 
+    @org.junit.jupiter.api.Tag("integration-enabled")
     @Test void failingCompilationObserverReturnsFallbackBeforeMutatingInventory() throws InterruptedException {
         var inventory = new CraftingSimulationState() {
             @Override protected long simulateExtractParent(AEKey key, long amount) { return 0; }

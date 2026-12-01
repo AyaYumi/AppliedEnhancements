@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 
 class MolecularReusableInputAdaptersTest {
     private static String adapterSource() throws IOException {
-        return Files.readString(Path.of(System.getProperty("user.dir"))
+        return Files.readString(Path.of(System.getProperty("appliedenhancements.test.projectDir", "."))
                 .resolve("src/main/java/com/github/appliedenhancements/crafting/"
                         + "MolecularReusableInputAdapters.java"));
     }

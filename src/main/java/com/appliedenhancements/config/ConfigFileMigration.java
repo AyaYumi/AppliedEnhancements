@@ -3,6 +3,7 @@ package com.appliedenhancements.config;
 import com.appliedenhancements.CraftingOrderMode;
 import com.electronwill.nightconfig.core.CommentedConfig;
 import com.electronwill.nightconfig.core.file.CommentedFileConfig;
+import com.electronwill.nightconfig.toml.TomlFormat;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,6 +20,31 @@ public final class ConfigFileMigration {
             "crafting.max_fast.enable_automatic_planner";
 
     private ConfigFileMigration() {
+    }
+
+    /** Select Mixins before NeoForge loads COMMON. This path must never create or migrate a file. */
+    static boolean readStartupMode(Path configDirectory, Path defaultDirectory) {
+        Path common = configDirectory.resolve(COMMON_FILE);
+        Path legacy = configDirectory.resolve(LEGACY_PRE_AELIS_FILE);
+        if (!Files.exists(common) && !Files.exists(legacy)) {
+            // NeoForge copies this template verbatim on first run, without running our migration on it.
+            try (var template = openIfExists(defaultDirectory.resolve(COMMON_FILE))) {
+                return readBoolean(template, NEW_LAYOUT_PROBE, false);
+            }
+        }
+        try (var current = openIfExists(common)) {
+            if (current != null && current.contains(NEW_LAYOUT_PROBE)) {
+                return readBoolean(current, NEW_LAYOUT_PROBE, false);
+            }
+            try (var old = openIfExists(legacy)) {
+                return automaticPlanner(current, old);
+            }
+        }
+    }
+
+    private static boolean automaticPlanner(CommentedConfig common, CommentedConfig legacy) {
+        return readBoolean(common, NEW_LAYOUT_PROBE, readBoolean(common, PRE_AELIS_LAYOUT_PROBE,
+                readBoolean(legacy, "maxfast.enableAutomaticMaxFastPlanner", false)));
     }
 
     public static void migrate(Path configDirectory) {
@@ -60,11 +86,7 @@ public final class ConfigFileMigration {
                     readBoolean(common, "crafting.enable_enhanced_material_calculation",
                             readBoolean(common,
                                     "crafting_plan.enable_enhanced_material_calculation", false)),
-                    readBoolean(common, "crafting.aelis.enable_automatic_planner",
-                            readBoolean(common,
-                                    "crafting.max_fast.enable_automatic_planner",
-                                    readBoolean(legacyPreAelis,
-                                            "maxfast.enableAutomaticMaxFastPlanner", false))),
+                    automaticPlanner(common, legacyPreAelis),
                     readBoolean(common, "crafting.aelis.enable_plan_screen", true),
                     (int) clamp(readLong(common, "crafting.aelis.max_nodes",
                             readLong(common, "crafting.max_fast.max_nodes",
@@ -174,7 +196,7 @@ public final class ConfigFileMigration {
         if (!Files.exists(path)) {
             return null;
         }
-        CommentedFileConfig config = CommentedFileConfig.builder(path).sync().build();
+        CommentedFileConfig config = CommentedFileConfig.builder(path, TomlFormat.instance()).sync().build();
         config.load();
         return config;
     }

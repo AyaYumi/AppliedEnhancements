@@ -8,6 +8,7 @@ import appeng.api.stacks.KeyCounter;
 import appeng.crafting.execution.ExecutingCraftingJob;
 import com.appliedenhancements.api.AelisCycleExecutionPlan;
 import com.appliedenhancements.api.AelisCycleRuntimeController;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.mixin.ExecutingCraftingJobCycleAccessor;
 import com.appliedenhancements.util.SaturatingLongMath;
 import java.lang.reflect.Field;
@@ -25,7 +26,7 @@ public final class AelisCycleRuntimePreparation {
     public static AelisCycleRuntimeController prepare(
             AelisCycleRuntimeController runtime, Map<IPatternDetails, Long> tasks,
             KeyCounter waitingFor, Level level) {
-        if (runtime == null || runtime.plan().phase() != null) return runtime;
+        if (!PlannerIntegration.enabled() || runtime == null || runtime.plan().phase() != null) return runtime;
         try {
             Objects.requireNonNull(tasks, "tasks");
             Objects.requireNonNull(waitingFor, "waitingFor");
@@ -54,7 +55,7 @@ public final class AelisCycleRuntimePreparation {
     /** Native task progress is package-private in AE2, so read it without linking its type. */
     public static AelisCycleRuntimeController prepareNative(
             AelisCycleRuntimeController runtime, ExecutingCraftingJob job, Level level) {
-        if (runtime == null || job == null) return runtime;
+        if (!PlannerIntegration.enabled() || runtime == null || job == null) return runtime;
         try {
             var access = (ExecutingCraftingJobCycleAccessor) job;
             var waiting = access.appliedenhancements$getWaitingFor().list;

@@ -202,9 +202,29 @@ tasks.withType(JavaCompile).configureEach {
     options.compilerArgs.add('-Xlint:deprecation')
 }
 
-tasks.named('test', Test).configure {
-    useJUnitPlatform()
+// Mixin selection is immutable per JVM; run enabled contracts against a real startup config.
+tasks.withType(Test).configureEach {
+    systemProperty 'appliedenhancements.test.projectDir', projectDir.absolutePath
     systemProperty 'appliedenhancements.test.jei', !project.hasProperty('withoutJei')
+}
+
+def enabledTests = tasks.register('integrationEnabledTest', Test) {
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    workingDir layout.buildDirectory.dir('integration-enabled').get().asFile
+    useJUnitPlatform { includeTags 'integration-enabled' }
+    doFirst {
+        def config = new File(workingDir, 'config/appliedenhancements-common.toml')
+        config.parentFile.mkdirs()
+        config.setText('[crafting.aelis]\nenable_automatic_planner = true\n', 'UTF-8')
+    }
+}
+
+tasks.named('test', Test).configure {
+    workingDir layout.buildDirectory.dir('integration-disabled').get().asFile
+    doFirst { workingDir.mkdirs() }
+    useJUnitPlatform { excludeTags 'integration-enabled' }
+    dependsOn enabledTests
 }
 
 // IDEA no longer automatically downloads sources/javadoc jars for dependencies, so we need to explicitly enable the behavior.

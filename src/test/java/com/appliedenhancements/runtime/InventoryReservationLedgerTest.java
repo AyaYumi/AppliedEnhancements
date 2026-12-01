@@ -5,9 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -79,16 +76,5 @@ class InventoryReservationLedgerTest {
 
         assertEquals(1, acquired.get());
         assertEquals(Map.of("iron", 75L), ledger.snapshot());
-    }
-
-    @Test
-    void featureGateIsTheAutomaticPlannerSwitch() throws IOException {
-        Path source = Path.of(System.getProperty("user.dir"))
-                .resolve("src/main/java/com/appliedenhancements/runtime/ManualCraftingInventoryLock.java");
-        String code = Files.readString(source);
-
-        assertTrue(code.contains(
-                "Config.ENABLE_AUTOMATIC_AELIS_PLANNER.get()"));
-        assertFalse(code.contains("enableManualCraftingInventoryLock"));
     }
 }

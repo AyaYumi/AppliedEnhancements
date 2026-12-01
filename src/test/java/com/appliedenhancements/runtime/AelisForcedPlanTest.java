@@ -17,8 +17,10 @@ import com.github.appliedenhancements.integration.ae2.AelisCyclicCraftAmountsCar
 import java.lang.reflect.Proxy;
 import java.math.BigInteger;
 import java.util.Map;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+@Tag("integration-enabled")
 class AelisForcedPlanTest {
     private final AEKey input = new TestAEKey("input");
     private final AEKey output = new TestAEKey("output");

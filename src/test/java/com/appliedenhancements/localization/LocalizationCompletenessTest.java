@@ -5,11 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.appliedenhancements.AppliedEnhancements;
+import com.appliedenhancements.Config;
 import com.appliedenhancements.CraftingOrderMode;
 import com.appliedenhancements.api.AelisCycleSeedPolicy;
 import com.appliedenhancements.api.PatternBatchMoveApi;
 import com.appliedenhancements.client.plan.AelisPlanRows;
 import com.github.appliedenhancements.integration.ae2.CraftingCalculationProgressPhase;
+import com.electronwill.nightconfig.core.UnmodifiableConfig;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
@@ -27,6 +29,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforge.common.TranslatableEnum;
 import org.junit.jupiter.api.Test;
 
@@ -43,13 +46,6 @@ class LocalizationCompletenessTest {
                     + "|key\\.categories\\.appliedenhancements)\"");
     private static final Pattern PLAN_HELPER_KEY = Pattern.compile(
             "\\btr\\(\\s*\"([A-Za-z0-9_.]+)\"");
-    private static final Pattern CONFIG_DEFINE = Pattern.compile(
-            "\\.define(?:InRange|Enum)?\\s*\\(");
-    private static final Pattern CONFIG_TRANSLATED_DEFINE = Pattern.compile(
-            "(?s)\\.translation\\(\"([^\"]+)\"\\)\\s*"
-                    + "\\.define(?:InRange|Enum)?\\s*\\(");
-    private static final Pattern CONFIG_COMMENT = Pattern.compile(
-            "(?s)\\.comment\\((.*?)\\)\\s*\\.translation\\(\"([^\"]+)\"\\)");
     private static final Pattern CONFIG_TRANSLATION = Pattern.compile(
             "\\.translation\\(\"([^\"]+)\"\\)");
     private static final Pattern CONFIG_RANGE = Pattern.compile(
@@ -160,38 +156,23 @@ class LocalizationCompletenessTest {
         Map<String, String> english = readLanguage(ENGLISH_LANGUAGE);
         Map<String, String> chinese = readLanguage(CHINESE_LANGUAGE);
 
-        for (Path source : javaSources()) {
-            String text = Files.readString(source);
-            if (!text.contains("ModConfigSpec.Builder")) {
+        assertLocalizedValues(Config.SPEC.getSpec(), english, chinese);
+    }
+
+    private static void assertLocalizedValues(UnmodifiableConfig section,
+            Map<String, String> english, Map<String, String> chinese) {
+        for (var entry : section.entrySet()) {
+            if (entry.getValue() instanceof UnmodifiableConfig child) {
+                assertLocalizedValues(child, english, chinese);
                 continue;
             }
-            String relative = projectRoot().relativize(source).toString();
-            var comments = CONFIG_COMMENT.matcher(text);
-            while (comments.find()) {
-                String comment = comments.group(1);
-                assertTrue(ENGLISH_CHARACTER.matcher(comment).find(),
-                        relative + " contains a config comment without English text");
-                assertTrue(HAN_CHARACTER.matcher(comment).find(),
-                        relative + " contains a config comment without Chinese text");
-            }
-
-            int defineCount = 0;
-            var defines = CONFIG_DEFINE.matcher(text);
-            while (defines.find()) {
-                defineCount++;
-            }
-            int translatedDefineCount = 0;
-            var translations = CONFIG_TRANSLATED_DEFINE.matcher(text);
-            while (translations.find()) {
-                translatedDefineCount++;
-                String key = translations.group(1);
-                assertTrue(english.containsKey(key),
-                        relative + " config key is missing from en_us.json: " + key);
-                assertTrue(chinese.containsKey(key),
-                        relative + " config key is missing from zh_cn.json: " + key);
-            }
-            assertEquals(defineCount, translatedDefineCount,
-                    relative + " contains a config value without .translation(...)");
+            var value = (ModConfigSpec.ValueSpec) entry.getValue();
+            var key = value.getTranslationKey();
+            assertTrue(key != null && english.containsKey(key) && chinese.containsKey(key),
+                    () -> entry.getKey() + " lacks a localized name: " + key);
+            String comment = value.getComment();
+            assertTrue(comment != null && ENGLISH_CHARACTER.matcher(comment).find()
+                    && HAN_CHARACTER.matcher(comment).find(), () -> key + " lacks a bilingual TOML comment");
         }
     }
 

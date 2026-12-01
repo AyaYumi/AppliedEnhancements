@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 
 class AelisOverstrictSafetyRegressionTest {
     private static String plannerSource() throws IOException {
-        return Files.readString(Path.of(System.getProperty("user.dir"))
+        return Files.readString(Path.of(System.getProperty("appliedenhancements.test.projectDir", "."))
                 .resolve("src/main/java/com/github/appliedenhancements/crafting/aelis/AelisPlanner.java"));
     }
 

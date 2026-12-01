@@ -34,7 +34,7 @@ class MixinOwnedPackageGuardTest {
 
     @Test
     void ownedMixinPackageContainsOnlyConfiguredMixinTypes() throws IOException {
-        Path projectRoot = Path.of(System.getProperty("user.dir"));
+        Path projectRoot = Path.of(System.getProperty("appliedenhancements.test.projectDir", "."));
         Path sourceRoot = projectRoot.resolve("src/main/java");
         Path config = projectRoot.resolve("src/main/resources/appliedenhancements.mixins.json");
 

@@ -277,7 +277,7 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
             appliedenhancements$nextProgressGeneration.set(1);
             generation = 1;
         }
-        var progress = progressDisplayEnabled && Config.ENABLE_AUTOMATIC_AELIS_PLANNER.get()
+        var progress = progressDisplayEnabled
                 ? new CraftingCalculationProgressHandle(generation) : null;
         appliedenhancements$progressBinding.begin(progress);
         appliedenhancements$progressRevision = 1;

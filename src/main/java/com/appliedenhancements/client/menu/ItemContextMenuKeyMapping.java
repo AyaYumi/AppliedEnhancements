@@ -1,20 +1,13 @@
 package com.appliedenhancements.client.menu;
 
-import com.appliedenhancements.AppliedEnhancements;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import net.neoforged.neoforge.client.settings.KeyModifier;
 import org.lwjgl.glfw.GLFW;
 
 /** Independent GUI triggers for pattern Quick Move and AE2/JEI item actions. */
-@EventBusSubscriber(
-        modid = AppliedEnhancements.MODID,
-        value = Dist.CLIENT)
 public final class ItemContextMenuKeyMapping {
     // Retain the former shared ID for Quick Move so existing right-click/custom
     // bindings survive, while item actions receive their new Alt+right default.
@@ -37,7 +30,6 @@ public final class ItemContextMenuKeyMapping {
     private ItemContextMenuKeyMapping() {
     }
 
-    @SubscribeEvent
     public static void register(RegisterKeyMappingsEvent event) {
         event.register(OPEN_PATTERN_MENU);
         event.register(OPEN_MENU);

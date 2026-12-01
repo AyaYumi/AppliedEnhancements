@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.appliedenhancements.api.PatternTerminalIntegrationApi.Family;
 import net.minecraft.resources.ResourceLocation;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+@Tag("integration-enabled")
 class PatternTerminalIntegrationApiTest {
     @Test
     void builtInTerminalFamiliesAreRegisteredExactly() {

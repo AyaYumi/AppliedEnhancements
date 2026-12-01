@@ -22,9 +22,11 @@ import java.util.List;
 import javax.tools.ToolProvider;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+@Tag("integration-enabled")
 @SuppressWarnings("deprecation")
 class MaxFastLegacyApiTest {
     @TempDir static Path temporary;
@@ -33,7 +35,8 @@ class MaxFastLegacyApiTest {
 
     @BeforeAll
     static void compileOldClientAgainstReleaseDeclaration() throws Exception {
-        Path fixtures = Path.of("src/test/fixtures/maxfast-1.0.3");
+        Path fixtures = Path.of(System.getProperty("appliedenhancements.test.projectDir", "."),
+                "src/test/fixtures/maxfast-1.0.3");
         Path declarations = Files.createDirectories(temporary.resolve("old-api"));
         Path client = Files.createDirectories(temporary.resolve("old-client"));
         String dependencies = compilationClasspath();
@@ -83,11 +86,9 @@ class MaxFastLegacyApiTest {
         cached.setAccessible(true);
         Object previousNodes = cached.get(Config.AELIS_MAX_NODES);
         Object previousBudget = cached.get(Config.AELIS_COMPILE_BUDGET_MS);
-        Object previousAutomatic = cached.get(Config.ENABLE_AUTOMATIC_AELIS_PLANNER);
         try {
             cached.set(Config.AELIS_MAX_NODES, 456);
             cached.set(Config.AELIS_COMPILE_BUDGET_MS, 789);
-            cached.set(Config.ENABLE_AUTOMATIC_AELIS_PLANNER, false);
             var legacy = oldClient.getMethod("configured").invoke(null);
             var session = read(read(legacy, "delegate"), "delegate");
             assertEquals(456, read(session, "maxNodes"));
@@ -96,7 +97,6 @@ class MaxFastLegacyApiTest {
         } finally {
             cached.set(Config.AELIS_MAX_NODES, previousNodes);
             cached.set(Config.AELIS_COMPILE_BUDGET_MS, previousBudget);
-            cached.set(Config.ENABLE_AUTOMATIC_AELIS_PLANNER, previousAutomatic);
         }
     }
 

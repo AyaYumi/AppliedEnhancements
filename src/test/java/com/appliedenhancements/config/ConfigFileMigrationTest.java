@@ -15,6 +15,22 @@ class ConfigFileMigrationTest {
     Path configDirectory;
 
     @Test
+    void startupUsesPackDefaultOnlyUntilInstanceHasAConfig() throws Exception {
+        Path installed = configDirectory.resolve("config");
+        Path defaults = configDirectory.resolve("defaultconfigs");
+        assertFalse(ConfigFileMigration.readStartupMode(installed, defaults));
+        Files.createDirectory(defaults);
+        Files.writeString(defaults.resolve(ConfigFileMigration.COMMON_FILE),
+                "[crafting.aelis]\nenable_automatic_planner = true\n");
+        assertTrue(ConfigFileMigration.readStartupMode(installed, defaults));
+        assertFalse(Files.exists(installed));
+        Files.createDirectory(installed);
+        Files.writeString(installed.resolve(ConfigFileMigration.COMMON_FILE),
+                "[crafting.aelis]\nenable_automatic_planner = false\n");
+        assertFalse(ConfigFileMigration.readStartupMode(installed, defaults));
+    }
+
+    @Test
     void migratesActiveMaxFastSectionToAelisWithoutLosingValues() throws Exception {
         Path common = configDirectory.resolve(ConfigFileMigration.COMMON_FILE);
         Files.writeString(common, """
@@ -30,6 +46,7 @@ class ConfigFileMigrationTest {
                 budget_ms = 2500
                 """);
 
+        assertTrue(ConfigFileMigration.readStartupMode(configDirectory, configDirectory.resolve("defaults")));
         ConfigFileMigration.migrate(configDirectory);
 
         try (CommentedFileConfig migrated = CommentedFileConfig.builder(common)
@@ -91,6 +108,7 @@ class ConfigFileMigrationTest {
                 maxFastDiagnostics = true
                 """);
 
+        assertTrue(ConfigFileMigration.readStartupMode(configDirectory, configDirectory.resolve("defaults")));
         ConfigFileMigration.migrate(configDirectory);
 
         try (CommentedFileConfig migrated = CommentedFileConfig.builder(common)

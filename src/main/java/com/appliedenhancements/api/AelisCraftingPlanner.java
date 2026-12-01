@@ -7,6 +7,7 @@ import appeng.crafting.CraftingTreeNode;
 import appeng.crafting.CraftingTreeProcess;
 import appeng.crafting.inv.CraftingSimulationState;
 import com.appliedenhancements.Config;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.CraftingPlannerIntervention;
 import com.appliedenhancements.runtime.ExactRequestScope;
 import com.github.appliedenhancements.crafting.aelis.AelisPlanner;
@@ -19,10 +20,10 @@ import java.util.function.Consumer;
 /**
  * Public integration point for the Applied Enhancements Lattice Integer Solver.
  *
- * <p>The built-in AE2 integration is disabled by default. Other mods may call
- * this API regardless of {@code crafting.aelis.enable_automatic_planner}; that
- * configuration only controls whether Applied Enhancements automatically
- * intercepts AE2's native calculation.</p>
+ * <p>{@code crafting.aelis.enable_automatic_planner} must be enabled at startup,
+ * including for explicit API calls. When disabled, every factory returns a planner
+ * whose attempts immediately fall back with reason {@code integration_disabled};
+ * it never reads the tree, inventory or service index, or invokes callbacks.</p>
  *
  * <p>Create one planner instance per AE2 crafting calculation and reuse it for
  * that calculation's real and simulated attempts. A planner instance is not
@@ -33,17 +34,10 @@ public interface AelisCraftingPlanner {
     PauseCheckpoint NO_PAUSE = () -> {
     };
 
-    /**
-     * Creates a planner using the server's configured node and compilation
-     * budgets. The automatic-integration enable flag is deliberately ignored.
-     */
+    /** Creates a planner using the server's configured node and compilation budgets. */
     static AelisCraftingPlanner createConfigured(
             PauseCheckpoint pauseCheckpoint, ProgressListener progressListener) {
-        return create(
-                Config.AELIS_MAX_NODES.get(),
-                Config.AELIS_COMPILE_BUDGET_MS.get(),
-                pauseCheckpoint,
-                progressListener);
+        return createConfigured(pauseCheckpoint, progressListener, null);
     }
 
     /**
@@ -53,6 +47,7 @@ public interface AelisCraftingPlanner {
     static AelisCraftingPlanner createConfigured(
             PauseCheckpoint pauseCheckpoint, ProgressListener progressListener,
             ICraftingService craftingService) {
+        if (!PlannerIntegration.enabled()) return AelisCraftingPlannerImpl.DISABLED;
         return create(
                 Config.AELIS_MAX_NODES.get(),
                 Config.AELIS_COMPILE_BUDGET_MS.get(),
@@ -67,12 +62,7 @@ public interface AelisCraftingPlanner {
             int compileBudgetMillis,
             PauseCheckpoint pauseCheckpoint,
             ProgressListener progressListener) {
-        return new AelisCraftingPlannerImpl(
-                Math.max(1, maxNodes),
-                Math.max(1, compileBudgetMillis),
-                pauseCheckpoint == null ? NO_PAUSE : pauseCheckpoint,
-                progressListener == null ? ProgressListener.NONE : progressListener,
-                null);
+        return create(maxNodes, compileBudgetMillis, pauseCheckpoint, progressListener, null);
     }
 
     /** Creates a planner with explicit budgets and an on-demand raw pattern index. */
@@ -82,6 +72,7 @@ public interface AelisCraftingPlanner {
             PauseCheckpoint pauseCheckpoint,
             ProgressListener progressListener,
             ICraftingService craftingService) {
+        if (!PlannerIntegration.enabled()) return AelisCraftingPlannerImpl.DISABLED;
         return new AelisCraftingPlannerImpl(
                 Math.max(1, maxNodes),
                 Math.max(1, compileBudgetMillis),
@@ -164,6 +155,9 @@ public interface AelisCraftingPlanner {
 }
 
 final class AelisCraftingPlannerImpl implements AelisCraftingPlanner {
+    private static final Result DISABLED_RESULT = fallback("integration_disabled", null);
+    static final AelisCraftingPlanner DISABLED = (root, inventory, amount, simulation, missing) -> DISABLED_RESULT;
+
     private final AelisPlanner.Session delegate;
 
     AelisCraftingPlannerImpl(

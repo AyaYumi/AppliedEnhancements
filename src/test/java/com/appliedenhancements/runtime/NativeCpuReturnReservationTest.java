@@ -14,6 +14,7 @@ import com.appliedenhancements.test.TestAEKey;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 class NativeCpuReturnReservationTest {
@@ -25,6 +26,7 @@ class NativeCpuReturnReservationTest {
     private final AEKey convert = new TestAEKey("convert");
     private final AEKey replenish = new TestAEKey("replenish");
 
+    @Tag("integration-enabled")
     @Test
     void ordinaryFuelReturnedDuringPushCanFeedACycleThatDeliversAnIntermediate() {
         var plan = new AelisCycleExecutionPlan(List.of(
@@ -123,6 +125,7 @@ class NativeCpuReturnReservationTest {
         assertEquals(Long.MAX_VALUE, waiting.get(diamond));
     }
 
+    @Tag("integration-enabled")
     @Test
     void rejectedProvidersCanFinishEarlierSharedAndUnrelatedOutputsBeforeRetryAndRestore() {
         var plan = new AelisCycleExecutionPlan(List.of(

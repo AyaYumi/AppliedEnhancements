@@ -5,6 +5,7 @@ import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.crafting.CraftingPlan;
 import com.appliedenhancements.api.AelisCycleExecutionApi;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.github.appliedenhancements.integration.ae2.AelisBigIntegerCraftAmountsCarrier;
 import java.math.BigInteger;
 import java.util.LinkedHashMap;
@@ -15,7 +16,7 @@ public final class AelisForcedPlan {
     private AelisForcedPlan() {}
 
     public static ICraftingPlan prepare(ICraftingPlan source) {
-        if (!source.simulation()) return source;
+        if (!PlannerIntegration.enabled() || !source.simulation()) return source;
         var missing = new LinkedHashMap<AEKey, BigInteger>();
         source.missingItems().forEach(entry ->
                 missing.put(entry.getKey(), BigInteger.valueOf(entry.getLongValue())));

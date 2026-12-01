@@ -4,6 +4,7 @@ import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.crafting.ICraftingProvider;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
+import com.appliedenhancements.config.PlannerIntegration;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Field;
@@ -92,6 +93,7 @@ public final class AelisSmartCycleBatchProvider {
 
     /** Registers all optional Useless alloy-furnace bridges with Omni. */
     public static void registerOmniAdapters() {
+        if (!PlannerIntegration.enabled()) return;
         registerBigIntegerProviderAdapter();
         registerPostAccountingOutputAdapter();
     }
@@ -169,6 +171,7 @@ public final class AelisSmartCycleBatchProvider {
 
     /** Registers the optional Useless alloy-furnace output bridge with Omni. */
     public static void registerPostAccountingOutputAdapter() {
+        if (!PlannerIntegration.enabled()) return;
         try {
             ClassLoader loader = AelisSmartCycleBatchProvider.class.getClassLoader();
             Class<?> registry = Class.forName(
@@ -208,7 +211,7 @@ public final class AelisSmartCycleBatchProvider {
     private static ICraftingProvider wrap(
             ICraftingProvider provider, IPatternDetails pattern,
             boolean includeLongBatching) {
-        if (provider == null || pattern == null) {
+        if (!PlannerIntegration.enabled() || provider == null || pattern == null) {
             return provider;
         }
         BridgeTypes types = TYPES.get(provider.getClass()).orElse(null);

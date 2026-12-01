@@ -37,6 +37,7 @@ import net.neoforged.fml.config.IConfigSpec;
 import net.neoforged.fml.config.ModConfig;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** Plans real dragon-breath/glass-bottle fixed remainders through the reflection fixtures. */
@@ -254,6 +255,7 @@ class AelisFixedRemainderPlanningTest {
         assertTrue(fixture.steps < 10);
     }
 
+    @Tag("integration-enabled")
     @Test
     void sessionCompilesThirdPartyFixedReturnsWithoutContainerBarrier() throws Exception {
         loadConfig(false);
@@ -268,6 +270,7 @@ class AelisFixedRemainderPlanningTest {
         assertEquals(0L, state.extract(dragonBreath, Long.MAX_VALUE, Actionable.SIMULATE));
     }
 
+    @Tag("integration-enabled")
     @Test
     void sessionRejectsReturnConsumedByAnotherInputInTheSameRecipe() throws Exception {
         loadConfig(false);

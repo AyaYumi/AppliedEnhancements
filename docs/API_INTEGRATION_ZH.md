@@ -10,6 +10,27 @@
 
 本文面向 NeoForge 模组作者，涵盖依赖声明、公开 API、注册以及客户端和服务端接入。
 
+## 启动模式与接口调用
+
+`config/appliedenhancements-common.toml` 中的 `crafting.aelis.enable_automatic_planner`
+是本模组对 AE2 **所有增强**的启动总开关，默认 `false`。客户端和服务端必须使用相同的值并
+完整重启；重载配置无法安装或移除类补丁。开启端要求本模组载荷，关闭端不注册这些载荷，
+模式不一致时无法连接。关闭时，本模组不修改 AE2 类及其数据包编解码器。**切换为关闭前，
+先完成或取消仍在执行的 AELIS 订单**：不会把运行中的订单迁移为原生任务或改写其 CPU 存档。
+
+公开 Java 类型仍然存在。纯数据类型、只读数量/元数据查询和注册快照仍可用，
+但显式调用、接口实现、标签或注册都不能让原生 AE2 在关闭状态下启用增强：
+
+| 关闭时调用 | 接口行为 |
+|---|---|
+| `AelisCraftingPlanner.tryExecute` 或旧 `MaxFastCraftingPlanner.tryExecute` | `applied()` 为 false，`shouldFallback()` 为 true（诊断文本 `integration_disabled`）。不产生异常或分支失败，不触发回调，不改写传入的树、库存和缺料计数；调用方继续宿主原有规划流程。 |
+| 两个 `AelisExactCraftingService.begin` 重载 | 在创建 Future 或启动任务前**同步抛出 `IllegalStateException`**，即使数量为零或能用 long 表示也如此。需要原生订单时，请自行对可表示的数量调用 AE2 的 `ICraftingService`；不会截断大整数来启动原生任务。 |
+| `AelisCycleExecutionApi.preparePlan`、`attachToPlan`、`attachExecutionMetadata`、`copyMetadata` | 原样返回传入的计划（`copyMetadata` 返回目标），不会包装计划、附加元数据或给原生 CPU 添加能力。投料辅助方法使用原库存，原生调度不会获得本模组的循环限制、进度记账或 Provider 批次回调。 |
+| 终端、样板与物品操作 | 注册数据仍可记录和列出，但终端 `supports` 为 false。本模组不会为这些联动触发解析器或菜单回调，也不调用 AE2 的样板解码。无法启用快速移动，`paste` 返回 false。`PatternBatchMoveApi.requestMove` 不发包，`execute` 返回失败的 `Result`（`Failure.INVALID_MENU`，移动数量为零）。 |
+
+除另有说明外，下文描述的是**总开关开启时**的接入方式。规划、CPU 与存档、存储、界面、
+网络和可选联动的完整影响范围见[配置参考](../CONFIGURATION.md#总开关涵盖的改动)。
+
 ## 兼容基线
 
 | 组件 | 版本 / 验证基线 | 说明 |
@@ -44,7 +65,7 @@ com.appliedenhancements.api.client
 
 ## 精确规划与元数据
 
-在服务器线程调用 `AelisExactCraftingService.begin`，然后异步等待结果。API 不再限制 256 位数字，非正数量按空订单处理。`REPORT_MISSING_ITEMS` 和 `CRAFT_LESS` 均接受；原生减少数量的每次尝试使用独立精确请求上下文。
+总开关开启后，在服务器线程调用 `AelisExactCraftingService.begin`，然后异步等待结果。API 不再限制 256 位数字，非正数量按空订单处理。`REPORT_MISSING_ITEMS` 和 `CRAFT_LESS` 均接受；原生减少数量的每次尝试使用独立精确请求上下文。
 
 ```java
 var request = AelisCraftingRequest.of(outputKey, new BigInteger("10000000000000000000"));
@@ -60,7 +81,7 @@ AelisExecutionRequirement requirement = metadata.executionRequirement();
 
 当 `Result.shouldFallback()` 为 true 时，通过 `fallbackCategory()` 获取稳定的 `AelisFallbackReason`，无需解析字符串。未知原因返回 `OTHER`，异常返回 `INTERNAL_ERROR`，成功或分支失败返回 `NONE`。AELIS 和旧 MaxFast 结果均提供此查询，原始诊断文本继续保留。
 
-关闭自动 AELIS 时普通 AE2 计算沿用原生规划。显式规划 API 调用启用对应扩展，显式精确服务独立于 `enable_big_integer_planning`。已有服务重载和数量查询方法继续可用。
+`crafting.aelis.enable_big_integer_planning` 只是算术偏好：总开关开启时，单独关闭此项只改变自动 AELIS 的运算，不降低显式精确服务请求的精度。它不能在总开关关闭时启用精确服务。
 
 ## 开发环境依赖
 
@@ -145,7 +166,7 @@ if (ModList.get().isLoaded("appliedenhancements")) {
 | 批量移动 | Common Setup 注册服务端处理器；客户端调用 `requestMove`，服务端可调用 `execute` | 公共 API 没有结果回调或 Future；以服务端菜单更新为准，或由接入方增加结果协议 |
 | 无限磁盘物品标签 | 服务端数据包加载物品标签，在标签可用后查询 | Minecraft 同步物品标签。Java 标记接口仅表示本地类型能力，不是同步机制 |
 
-客户端和服务端使用同一 Applied Enhancements 构建，内部载荷协议为 `11`。内置载荷同步功能配置、计算进度、规划来源、精确材料与存储数量，并按需传输合成图。合成图用于计划界面，每包最多包含 512 个材料节点、2048 条边，大小上限 512 KiB。精确样板次数、注册表和 CPU 执行状态留在服务端。
+客户端和服务端使用同一 Applied Enhancements 构建和启动模式。**开启时要求载荷协议 `12`**，用于同步功能配置、计算进度、规划来源、精确材料与存储数量并按需传输合成图。合成图用于计划界面，每包最多包含 512 个材料节点、2048 条边，大小上限 512 KiB。精确样板次数、注册表和 CPU 执行状态留在服务端。**关闭时不注册本模组的网络通道，AE2 自身的 `CraftingStatus` 编码和数据包保持原样。**
 
 注册 API 提供不可修改的快照，但没有注销或替换操作。不要在每次读档、打开界面或连接服务器时重复注册。规划回调在计算上下文中运行，可能位于工作线程；访问界面或世界时，应切换到对应所属线程。
 
@@ -161,7 +182,7 @@ if (ModList.get().isLoaded("appliedenhancements")) {
 
 ### 基本规则
 
-- 本模组的自动规划接入默认关闭，但其他 Mod 调用公共 API 不受 `crafting.aelis.enable_automatic_planner` 影响。
+- 显式与自动 AELIS 规划均需启动总开关。模组已加载或已构造规划器，不代表 AE2 接入已启用；调用方必须处理 `shouldFallback()`。
 - 每次 AE2 合成计算创建一个 `AelisCraftingPlanner` 实例。
 - 同一计算的真实尝试与模拟尝试可以复用该实例。
 - 实例不是线程安全的，不得跨计算根节点或并行线程共享。
@@ -289,13 +310,13 @@ BigInteger 账本，绕过二次倍率不会截断请求产量。未知包装不
 
 ### API 调用中的来源标识与循环元数据
 
-通过 API 成功规划的普通和循环计划都会保留 `AELIS` 来源标识，自动规划关闭时也适用。
+总开关开启时，通过 API 成功规划的普通和循环计划都会保留 `AELIS` 来源标识。关闭时直接回退，不标记或修改原生计划。
 
 终端订单超过 `Long.MAX_VALUE` 时，将 AE2 合成计算的根节点和当前尝试的 `long` 数量传给 `tryExecute`。匹配原始请求的调用使用终端输入的完整 `BigInteger`，成功计划保留精确产量、材料数量和字节估算。回退到原生规划与 AE2 发起的缩量尝试使用宿主为当次尝试传入的数量。
 
 目标物同时作为循环启动种子时，求解器只从 AE2 忽略的目标物旧库存中借用已证明缺少的启动量。借用量计入计划的真实输入，并在新增订单之外归还，`PRESERVE_MINIMUM` 和 `MAX_THROUGHPUT` 两种策略均适用。普通配方仍忽略目标物旧库存。分支被拒绝或整次尝试失败时，会恢复借用库存及提取记账；缺少真实种子或其他材料时仍不可提交。
 
-自动规划器关闭时，公共 API 仍可生成循环计划、保留种子并提交到支持的 CPU。需要恢复 AE2 递归过滤隐藏的候选时，建议调用带 `ICraftingService` 的重载：
+总开关开启时，公共 API 可生成循环计划、保留种子并提交到支持的 CPU。需要恢复 AE2 递归过滤隐藏的候选时，建议调用带 `ICraftingService` 的重载：
 
 ```java
 var planner = AelisCraftingPlanner.createConfigured(
@@ -322,11 +343,11 @@ ICraftingPlan replacement = buildReplacementPlan(plan);
 replacement = AelisCycleExecutionApi.copyMetadata(plan, replacement);
 ```
 
-这两个接口都会返回应提交的计划；自定义实现可能被包装，必须使用返回值。它们保留来源计划的循环执行顺序、种子策略、精确材料/任务/产量元数据与规划路径。目标保留原生记账字段；扩展执行以精确元数据和归一后的任务投影为准。若循环样板已被数量包装，会还原原始样板并把倍率乘回执行次数；普通样板的包装保持不变。改变循环结构或次数后需要重新规划。以上调用不启用自动规划器，也不隐式启用手动库存锁。
+这两个接口都会返回应提交的计划；开启模式下自定义实现可能被包装，必须使用返回值。它们保留来源计划的循环执行顺序、种子策略、精确材料/任务/产量元数据与规划路径。目标保留原生记账字段；扩展执行以精确元数据和归一后的任务投影为准。若循环样板已被数量包装，会还原原始样板并把倍率乘回执行次数；普通样板的包装保持不变。改变循环结构或次数后需要重新规划。以上调用不隐式获取手动库存锁，也不能覆盖总开关。
 
 ## 2. 循环感知 CPU 执行
 
-AE2 原生 CPU 和 AdvancedAE 量子 CPU 已自动支持。需要接收 AELIS 循环计划的自定义 `ICraftingCPU` 必须实现 `AelisCycleAwareCpu`，并读取公共运行时元数据：
+总开关开启时，AE2 原生 CPU 和 AdvancedAE 量子 CPU 已自动支持。需要接收 AELIS 循环计划的自定义 `ICraftingCPU` 必须实现 `AelisCycleAwareCpu`，并读取公共运行时元数据：
 
 ```java
 var cyclePlan = AelisCycleExecutionApi.getPlan(plan).orElse(null);
@@ -498,7 +519,7 @@ public final class ExampleInfiniteInventory
 }
 ```
 
-开启 `storage.infinite.enable_listing_limit_bypass` 后，标记使元件允许取出的物品成为无限供应，规划也按无限材料处理。取出前通过当前挂载包装器模拟检查物品和操作来源，实际取出不消耗被标记元件的库存；列表继续使用 `9.2E` 哨兵。关闭配置恢复原行为，未标记的有限元件不会因为数量很大而被识别为无限。
+同时开启总开关和 `storage.infinite.enable_listing_limit_bypass` 后，标记使元件允许取出的物品成为无限供应，规划也按无限材料处理。取出前通过当前挂载包装器模拟检查物品和操作来源，实际取出不消耗被标记元件的库存；列表继续使用 `9.2E` 哨兵。单独关闭无限选项会保留元件原有的供应规则。未标记的有限元件不会因为数量很大而被识别为无限。
 
 ## 4. 第三方编码样板与样板筛选
 
@@ -693,7 +714,7 @@ public void onClose() {
 
 ## 8. 网络物品右键菜单扩展
 
-从 `1.0.5` 起，内置物品操作菜单使用独立的“打开物品操作菜单”绑定，默认 **Alt＋右键**；样板快速移动的剪切、粘贴使用“打开样板移动菜单”，默认 **右键**。两项均检查 NeoForge 修饰键和 GUI 状态。旧共享绑定保留给样板移动，因此已保存的右键设置不会覆盖新的物品操作默认值。已注册的兼容界面会自动采用这一区分，注册菜单条目不会修改任何绑定。完全自定义的界面需要自行分开处理两类输入。本次拆分不改变公共 Java API 签名，当前整体构建的内部载荷协议为 `11`。
+从 `1.0.5` 起，内置物品操作菜单使用独立的“打开物品操作菜单”绑定，默认 **Alt＋右键**；样板快速移动的剪切、粘贴使用“打开样板移动菜单”，默认 **右键**。两项均检查 NeoForge 修饰键和 GUI 状态。旧共享绑定保留给样板移动，因此已保存的右键设置不会覆盖新的物品操作默认值。开启模式下，已注册的兼容界面会自动采用这一区分，注册菜单条目不会修改任何绑定。完全自定义的界面需要自行分开处理两类输入。关闭总开关时不注册内置按键绑定，也不安装菜单操作。
 
 在 Client Setup 中注册菜单项提供器：
 
@@ -773,6 +794,7 @@ KubeJS 仅支持通过物品标签标记无限磁盘。以下能力没有 KubeJS
 
 - [ ] 只从稳定 API 包导入类型。
 - [ ] 可选兼容代码已隔离，缺少 Applied Enhancements 时不会触发类加载。
+- [ ] 关闭总开关启动时，即使附属显式调用 API，AE2 的规划、菜单、存档和数据包也保持原样；开启模式另用两端一致的配置进行验证。
 - [ ] 客户端 API 只在客户端类和 Client Setup 中使用。
 - [ ] 注册 ID 使用接入方自己的命名空间且不会重复。
 - [ ] AELIS 实例没有跨计算或跨线程共享。

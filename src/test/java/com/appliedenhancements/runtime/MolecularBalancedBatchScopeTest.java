@@ -8,12 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import appeng.api.stacks.KeyCounter;
 
 import com.appliedenhancements.api.MolecularBalancedBatchProvider;
 
+@Tag("integration-enabled")
 class MolecularBalancedBatchScopeTest {
     @Test
     void bracketsEachProviderOnceAndClosesInReverseOrder() {

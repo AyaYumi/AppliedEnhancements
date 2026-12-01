@@ -48,9 +48,7 @@ class AelisCyclicAmountLedgerTest {
         var hook = CraftingSimulationStateCyclicCraftingMixin.class.getDeclaredMethod(
                 "appliedenhancements$mergeCyclicCraftingIntoParent", CraftingSimulationState.class, CallbackInfo.class);
         hook.setAccessible(true);
-        try (var scope = CraftingPlannerIntervention.openExplicit()) {
-            hook.invoke(child, parent, new CallbackInfo("applyDiff", false));
-        }
+        hook.invoke(child, parent, new CallbackInfo("applyDiff", false));
         assertEquals(BigInteger.TEN.pow(25).add(BigInteger.TWO).multiply(BigInteger.valueOf(3)),
                 parent.appliedenhancements$getBigIntegerCyclicCraftAmounts().get(key));
         assertEquals(Long.MAX_VALUE, parent.appliedenhancements$getCyclicCraftAmounts().get(key));

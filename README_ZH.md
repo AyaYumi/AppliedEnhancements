@@ -6,6 +6,9 @@ Applied Enhancements **1.1.9** 为 Minecraft 1.21.1 / NeoForge 提供 AE2 合成
 存储访问和样板终端增强，支持精确规划、循环 CPU 执行、共享批量投料与材料所有权
 事务，以及样板终端工具。
 
+**默认保留原生 AE2。** 下列功能都需要在启动时开启总开关
+`crafting.aelis.enable_automatic_planner = true`，包括缓存优化、终端工具以及附属通过 API 显式调用的增强。
+
 ## 功能
 
 | 领域 | 当前行为 |
@@ -30,14 +33,19 @@ ExtendedAE、AE2WTLib、AdvancedAE 和其他附属兼容均为可选；内部接
 仍需实际运行验证。
 
 构建 `build/libs/appliedenhancements-1.1.9.jar` 后放入两端 mods，客户端和
-服务端使用相同构建，内部载荷协议由 1.1.3 的 10 升级为 11，升级时须同时更新两端。
+服务端使用相同构建和相同的总开关值，并完整重启两端。开启端要求本模组载荷协议 `12`，
+关闭端不注册本模组的网络通道；模式不一致时无法连接。
 附属使用独立安装的公开 API，不嵌入本模组。
 
 ## 配置与操作
 
-配置位于正在使用实例的 `config/appliedenhancements-common.toml`。
-进度显示、增强材料预览和自动 AELIS 默认关闭；缓存与存储优化默认开启。
-订单模式只控制数量输入，提交后由宿主选择规划器并管理确认流程。完整 [18 项配置](CONFIGURATION.md) 描述分组、默认值、范围和迁移。
+配置位于各自实例的 `config/appliedenhancements-common.toml`。在已有的 `[crafting.aelis]`
+节中设置 `enable_automatic_planner`。为 `false`（默认）时，本模组不应用任何 Mixin 或访问器，
+也不注册载荷；AE2 使用自身的规划、CPU 存档、存储、界面和网络格式。重载配置不能切换模式。
+**切换为关闭前，先完成或取消正在执行的 AELIS 订单**；本模组不会转换运行中的任务或改写 CPU 数据。
+
+总开关开启后，进度显示与增强材料预览默认关闭，缓存与存储优化默认开启。
+订单模式只控制数量输入，提交后仍由宿主选择规划器并管理确认流程。详见[配置与影响范围](CONFIGURATION.md#中文)。
 
 样板快速移动默认右键，物品操作默认 Alt＋右键，两项独立绑定且只在 GUI 内生效。
 服务端重新验证权限、源物品和容量。JEI 给予物品沿用 JEI 的同步作弊权限。
@@ -46,8 +54,8 @@ ExtendedAE、AE2WTLib、AdvancedAE 和其他附属兼容均为可选；内部接
 重新规划在其中显示等待状态。AE2 原生和外部规划器使用原版确认视图，不添加规划器标签。
 缺失材料高亮显示，并可通过 JEI 一键收藏。开始按钮不可用时按住 Shift 可提交
 等待补料的订单，仍需可用 CPU 及足够的存储容量，不会生成缺失材料或绕过服务端
-提交检查。AELIS 计划界面默认开启；将客户端配置中的
-`crafting.aelis.enable_plan_screen` 设为 `false` 即可保留 AE2 原版确认界面。
+提交检查。总开关开启后，AELIS 计划界面默认启用；将客户端配置中的
+`crafting.aelis.enable_plan_screen` 设为 `false` 即可只保留 AE2 原版确认界面。
 
 通过“材料列表”和“合成树”切换查看当前计划。拖动节点调整位置、拖动空白区域平移、
 滚轮或缩放按钮调整比例，点击循环组标题折叠或展开。搜索和筛选会突出匹配材料并保留
@@ -59,8 +67,8 @@ ExtendedAE、AE2WTLib、AdvancedAE 和其他附属兼容均为可选；内部接
 依赖图展示已调度配方的材料关系，虚线表示候选替代输入；最多显示 512 个材料节点和
 2048 条边。图被截断或不可用时，切回材料列表查看完整汇总。拖动节点仅改变客户端视图。
 
-配置名称、悬浮说明和枚举选项均支持英文及简体中文，包含 Configured 2.6.3 适配。
-TOML 注释保持双语，保存的枚举标识保持不变。
+配置名称、悬浮说明和枚举选项均有英文及简体中文翻译。Configured 2.6.3 的界面及保存补丁
+需要总开关开启；TOML 注释保持双语，保存的枚举标识不变。
 
 无限来源须明确标记，如 `#appliedenhancements:infinite_storage_cells` 或
 InfiniteStorageCellMarker；普通磁盘容量和 Long.MAX_VALUE 数量不代表无限供料。
@@ -70,8 +78,9 @@ InfiniteStorageCellMarker；普通磁盘容量和 Long.MAX_VALUE 数量不代表
 [中文接入](docs/API_INTEGRATION_ZH.md) · [English](docs/API_INTEGRATION.md)
 
 公开包为 `com.appliedenhancements.api` 及其 client 子包。依赖使用 compileOnly，
-运行时单独安装匹配版本。实时世界数据在服务器线程访问，规划 Future 异步等待。
-复制计划保留精确元数据，CPU 自行验证执行能力，材料持久接收后确认一次所有权。
+运行时单独安装匹配版本。关闭总开关后，公开类型和纯元数据查询仍可用，但显式调用规划器、
+精确服务或终端 API 都不会让原生 AE2 启用增强。开启后，在服务器线程访问实时世界数据，
+异步等待规划 Future。复制计划时保留精确元数据，CPU 自行验证执行能力，材料持久接收后确认一次所有权。
 内部 runtime、Mixin 和载荷类不是稳定接入点。旧 MaxFast 门面保留 1.0.3 Java 兼容。
 
 ## 构建与验证

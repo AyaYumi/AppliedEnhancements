@@ -12,8 +12,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import org.jetbrains.annotations.ApiStatus;
 
 /**
- * Server-authoritative settings for client menus. Protocol 11 retains its final
- * boolean field; the order mode alone determines the quantity input range.
+ * Server-authoritative settings for client menus in enabled mode. The order mode determines the input range.
  */
 @ApiStatus.Internal
 public record ServerConfigSyncPayload(

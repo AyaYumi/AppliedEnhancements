@@ -80,14 +80,14 @@ public final class Config {
 
         ENABLE_AUTOMATIC_AELIS_PLANNER = builder
                 .comment(
-                        "Enable automatic AELIS integration in AE2's native planner.",
-                        "Third-party API calls are not affected by this setting.",
-                        "Manual crafting-plan inventory reservations are active only while this is enabled.",
-                        "在 AE2 原生规划流程中自动启用 AELIS。",
-                        "第三方 API 调用不受此设置影响。",
-                        "手动合成计划库存预留仅在此项启用时生效。",
+                        "Master switch for all Applied Enhancements integration with AE2 and addons, including API requests.",
+                        "Restart the game/server after changing it. Use the same mode on clients and server.",
+                        "Finish or cancel AELIS jobs before disabling; AE2 cannot interpret saved AELIS cycle state on its own.",
+                        "AE2 及其附属的增强总开关，包含显式 API 请求。关闭时不注入本模组的 Mixin。",
+                        "修改后需要重启；客户端和服务器须使用相同模式。关闭前请完成或取消 AELIS 订单。",
                         "Default / 默认值: false")
                 .translation("appliedenhancements.config.enable_automatic_aelis_planner")
+                .gameRestart()
                 .define("enable_automatic_planner", false);
 
         ENABLE_AELIS_PLAN_SCREEN = builder

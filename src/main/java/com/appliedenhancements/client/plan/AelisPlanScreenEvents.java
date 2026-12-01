@@ -1,7 +1,6 @@
 package com.appliedenhancements.client.plan;
 
 import appeng.client.gui.me.crafting.CraftConfirmScreen;
-import com.appliedenhancements.AppliedEnhancements;
 import com.appliedenhancements.Config;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPath;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPathMenuBridge;
@@ -10,13 +9,10 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
-import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 
-@EventBusSubscriber(modid = AppliedEnhancements.MODID, value = Dist.CLIENT)
 public final class AelisPlanScreenEvents {
     private static final Set<CraftConfirmScreen> ORIGINAL_VIEW =
             Collections.newSetFromMap(new WeakHashMap<>());

@@ -1,12 +1,15 @@
 package com.appliedenhancements.api;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+@Tag("integration-enabled")
 class AelisCraftingPlannerTest {
     @Test
     void preferredFactoryCreatesAnAelisPlanner() {
@@ -26,6 +29,7 @@ class AelisCraftingPlannerTest {
                 .tryExecute(null, null, 1, false, null);
         assertTrue(result.shouldFallback());
         assertFalse(result.applied());
+        assertEquals("invalid_planning_context", result.fallbackReason());
     }
 
     @Test

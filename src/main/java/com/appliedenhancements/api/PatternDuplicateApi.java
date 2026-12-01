@@ -2,6 +2,7 @@ package com.appliedenhancements.api;
 
 import appeng.api.crafting.PatternDetailsHelper;
 import appeng.api.stacks.AEKey;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.AelisPlanningLog;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -20,7 +21,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 
-/** Public duplicate-output/invalid pattern detection and resolver registry. */
+/**
+ * Duplicate-output/invalid pattern detection and resolver registry. Disabled integration
+ * does not decode stacks, invoke resolvers or filter terminal entries. Grouping an
+ * already resolved slot map is independent of AE2 and remains available.
+ */
 public final class PatternDuplicateApi {
     private static final ConcurrentHashMap<ResourceLocation, ResolverRegistration>
             RESOLVERS_BY_ID = new ConcurrentHashMap<>();
@@ -58,7 +63,7 @@ public final class PatternDuplicateApi {
 
     /** Resolves all output keys. Custom resolvers take precedence over AE2 decoding. */
     public static List<AEKey> resolveOutputs(ItemStack patternStack, Level level) {
-        if (patternStack == null || patternStack.isEmpty() || level == null) {
+        if (!PlannerIntegration.enabled() || patternStack == null || patternStack.isEmpty() || level == null) {
             return List.of();
         }
         for (ResolverRegistration registration : RESOLVERS) {
@@ -104,7 +109,7 @@ public final class PatternDuplicateApi {
      * integrations registered through this API are not reported as invalid.
      */
     public static boolean isInvalidPattern(ItemStack patternStack, Level level) {
-        if (patternStack == null || patternStack.isEmpty() || level == null) {
+        if (!PlannerIntegration.enabled() || patternStack == null || patternStack.isEmpty() || level == null) {
             return false;
         }
         try {
@@ -118,6 +123,7 @@ public final class PatternDuplicateApi {
     /** Finds encoded-pattern slots that can no longer be resolved. */
     public static Set<PatternSlotRef> findInvalidSlots(
             Collection<PatternEntry> patterns, Level level) {
+        if (!PlannerIntegration.enabled()) return Set.of();
         Objects.requireNonNull(patterns, "patterns");
         var invalid = new LinkedHashSet<PatternSlotRef>();
         for (PatternEntry pattern : patterns) {
@@ -131,7 +137,7 @@ public final class PatternDuplicateApi {
     /** Tests the display names of every resolved output against a lowercase filter. */
     public static boolean outputMatchesSearch(
             ItemStack patternStack, Level level, String lowercaseFilter) {
-        if (lowercaseFilter == null || lowercaseFilter.isEmpty()) {
+        if (!PlannerIntegration.enabled() || lowercaseFilter == null || lowercaseFilter.isEmpty()) {
             return true;
         }
         String normalized = lowercaseFilter.toLowerCase(Locale.ROOT);
@@ -148,6 +154,7 @@ public final class PatternDuplicateApi {
     /** Builds a slot-to-primary-output index for arbitrary terminal entries. */
     public static Map<PatternSlotRef, AEKey> indexPrimaryOutputs(
             Collection<PatternEntry> patterns, Level level) {
+        if (!PlannerIntegration.enabled()) return Map.of();
         Objects.requireNonNull(patterns, "patterns");
         var outputs = new HashMap<PatternSlotRef, AEKey>();
         for (PatternEntry pattern : patterns) {

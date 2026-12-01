@@ -5,7 +5,7 @@ import appeng.api.networking.security.IActionSource;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.MEStorage;
-import com.appliedenhancements.Config;
+import com.appliedenhancements.config.PlannerIntegration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -22,7 +22,7 @@ public final class ManualCraftingInventoryLock {
 
     /** The lock deliberately follows the automatic planner's existing switch. */
     public static boolean enabled() {
-        return Config.ENABLE_AUTOMATIC_AELIS_PLANNER.get();
+        return PlannerIntegration.enabled();
     }
 
     public static Reservation tryAcquire(

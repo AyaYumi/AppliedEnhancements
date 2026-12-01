@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import net.minecraft.world.level.Level;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 class NativeCycleInputBudgetTest {
@@ -56,6 +57,7 @@ class NativeCycleInputBudgetTest {
         assertEquals(0, cost.limit(runtime, runtime.currentStep().orElseThrow(), stock));
     }
 
+    @Tag("integration-enabled")
     @Test void ambiguousPrerequisiteCanUseASubstituteWithoutLendingTheBatcherTheLastSeed() {
         var runtime = runtime();
         var stock = new ListCraftingInventory(key -> {});

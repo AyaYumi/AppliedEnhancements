@@ -10,6 +10,10 @@ Applied Enhancements **1.1.9** enhances AE2 crafting, storage access and pattern
 terminals for Minecraft 1.21.1 / NeoForge. It provides exact planning, cycle-aware
 CPU execution, shared batch extraction/ownership transactions and terminal tools.
 
+**AE2 stays native by default.** The features below all require the startup
+master switch `crafting.aelis.enable_automatic_planner = true`, including cache
+optimizations, terminal tools and integrations called explicitly by an addon.
+
 ## Features
 
 | Area | Behavior |
@@ -35,17 +39,24 @@ AdvancedAE, Data Energistics and other integrations remain optional. New addon
 versions need runtime verification when they change internal hooks.
 
 Build `build/libs/appliedenhancements-1.1.9.jar` and install the same build on
-client and server. Internal network protocol is 11, replacing protocol 10 in 1.1.3;
-update both sides together. Addons use the separate public API; this mod is not
-embedded in their JARs.
+client and server. Use the same master-switch setting and restart both.
+Enabled peers require mod payload protocol `12`; off peers register no mod
+channels, so mixed modes cannot connect. Addons use the separate public API;
+this mod is not embedded in their JARs.
 
 ## Configuration and use
 
-The active instance generates `config/appliedenhancements-common.toml`.
-Progress display, enhanced material preview and automatic AELIS default off;
-cache/storage optimizations default on. Order modes control quantity input only;
-submitted requests retain the host's planner selection and confirmation flow. See the complete
-[18-option reference](CONFIGURATION.md) before enabling a planner mode.
+Edit `[crafting.aelis]` in each instance's `config/appliedenhancements-common.toml`.
+With `enable_automatic_planner = false` (the default), this mod applies no
+Mixins or accessors and registers no payloads: AE2 uses its own planning, CPU
+saves, storage, screens and wire format. Config reload cannot switch modes.
+**Finish or cancel active AELIS jobs before turning it off**; the switch does
+not convert running jobs or rewrite CPU data.
+
+Once the master is on, progress display and enhanced material preview default
+off, while cache/storage optimizations default on. The order mode changes input
+range, not planner selection; submissions still go through the host confirmation
+menu. See the [configuration and impact inventory](CONFIGURATION.md).
 
 Pattern Quick Move defaults to right-click; item actions default to Alt +
 right-click. Both are GUI-only, independently configurable NeoForge key bindings.
@@ -58,8 +69,8 @@ planners use the original confirmation view without added planner labels.
 Missing materials are highlighted and can be bookmarked through JEI. Hold Shift
 when Start is disabled to submit a waiting-input order; an available CPU with enough
 storage is still required. This does not create missing ingredients or bypass
-server submission checks. The AELIS plan screen defaults on; set
-`crafting.aelis.enable_plan_screen = false` in the client's common configuration to
+server submission checks. When the master is on, the AELIS plan screen defaults
+on; set `crafting.aelis.enable_plan_screen = false` in the client's common configuration to
 keep AE2's original confirmation view.
 
 Switch between Materials and Craft Tree to inspect the current plan. Drag nodes
@@ -77,9 +88,9 @@ alternative inputs. It is limited to 512 material nodes and 2048 edges; switch t
 Materials for the full summary if it is truncated or unavailable. Moving nodes
 changes the client view only.
 
-Configuration names, tooltips and enum choices are localized in English and
-Simplified Chinese, including Configured 2.6.3. TOML comments remain bilingual and
-stored enum identifiers remain unchanged.
+Configuration names, tooltips and enum choices have English and Simplified
+Chinese translations. The Configured 2.6.3 UI/save patches require the master;
+TOML comments remain bilingual and stored enum identifiers remain unchanged.
 
 Infinite supply requires an explicit marker such as the
 `#appliedenhancements:infinite_storage_cells` item tag or InfiniteStorageCellMarker.
@@ -90,9 +101,12 @@ Finite long counts and large disks are not themselves infinite supply.
 [English integration](docs/API_INTEGRATION.md) · [中文接入](docs/API_INTEGRATION_ZH.md)
 
 Public packages are `com.appliedenhancements.api` and `api.client`. Use compileOnly
-with a matching separate JAR. Acquire live state on the server thread; wait for
-planner futures asynchronously. Keep exact metadata when copying plans, determine
-your CPU's actual execution capability, and confirm durable ownership once.
+with a matching separate JAR. Public types and pure metadata queries remain
+available with the master off; a direct planner, exact service or terminal API
+call cannot switch native AE2 into enhanced mode. With integration enabled,
+acquire live state on the server thread; wait for planner futures asynchronously.
+Keep exact metadata when copying plans, determine your CPU's actual execution
+capability, and confirm durable ownership once.
 Internal runtime/Mixin/packet classes are not addon entry points. The deprecated
 MaxFast facade remains for existing 1.0.3 Java integrations.
 

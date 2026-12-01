@@ -16,9 +16,11 @@ import com.github.appliedenhancements.integration.ae2.AelisBigIntegerCraftAmount
 import java.lang.reflect.Proxy;
 import java.math.BigInteger;
 import java.util.Map;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 class AelisExactCraftingPlanApiTest {
+    @Tag("integration-enabled")
     @Test void unreadableMetadataReplacementKeepsTheCompleteOriginalPlan() {
         var original = new PlainPlan();
         assertSame(original, assertDoesNotThrow(() -> AelisExactCraftingPlanApi.attachExecutionMetadata(
@@ -57,6 +59,7 @@ class AelisExactCraftingPlanApiTest {
         assertFalse(AelisExactCraftingPlanApi.requiresExactExecution(plan));
     }
 
+    @Tag("integration-enabled")
     @Test
     void thirdPartyPlanAttachesAndCopiesExactFinalOutputWithoutOmniTypes() {
         var original = new PlainPlan();
@@ -105,6 +108,7 @@ class AelisExactCraftingPlanApiTest {
         assertEquals(Map.of(original, amount), AelisExactCraftingPlanApi.getPatternTimes(plan));
     }
 
+    @Tag("integration-enabled")
     @Test
     void nonCyclicSubmissionRewritePreservesExactMetadata() {
         var task = pattern();

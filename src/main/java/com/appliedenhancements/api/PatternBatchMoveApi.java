@@ -1,5 +1,6 @@
 package com.appliedenhancements.api;
 
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.network.PatternBatchMovePayload;
 import java.util.Collection;
 import java.util.Comparator;
@@ -25,12 +26,13 @@ public final class PatternBatchMoveApi {
     private PatternBatchMoveApi() {
     }
 
-    /** Sends a validated move request for the currently open client menu. */
+    /** Sends a validated move request for the current menu; sends nothing if integration is disabled. */
     public static void requestMove(
             int menuId,
             Collection<PatternSlotRef> sources,
             Collection<Long> targetContainerIds,
             int preferredTargetSlot) {
+        if (!PlannerIntegration.enabled()) return;
         Request request = new Request(
                 menuId,
                 copySources(sources),
@@ -62,8 +64,9 @@ public final class PatternBatchMoveApi {
         return List.copyOf(HANDLERS);
     }
 
-    /** Dispatches a request against the player's currently open server menu. */
+    /** Dispatches against the current server menu. Disabled integration supports no menus (INVALID_MENU). */
     public static Result execute(ServerPlayer player, Request request) {
+        if (!PlannerIntegration.enabled()) return Result.failure(Failure.INVALID_MENU);
         Objects.requireNonNull(player, "player");
         Objects.requireNonNull(request, "request");
         AbstractContainerMenu menu = player.containerMenu;

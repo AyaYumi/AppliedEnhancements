@@ -11,8 +11,10 @@ import com.appliedenhancements.test.TestAEKey;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+@Tag("integration-enabled")
 class AelisBatchExecutionContextTest {
     private final AEKey pattern = new TestAEKey("pattern");
     private final AEKey next = new TestAEKey("next");

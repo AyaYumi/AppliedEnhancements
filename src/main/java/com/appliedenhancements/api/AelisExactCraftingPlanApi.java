@@ -3,6 +3,7 @@ package com.appliedenhancements.api;
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.crafting.ICraftingPlan;
 import appeng.api.stacks.AEKey;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.github.appliedenhancements.integration.ae2.AelisBigIntegerCraftAmountsCarrier;
 import java.math.BigInteger;
 import java.util.Map;
@@ -27,9 +28,11 @@ public final class AelisExactCraftingPlanApi {
      * Attach complete replacement execution quantities to a plan produced by any
      * planner. Keep the returned plan; exact tasks are not an additive patch.
      * Null/non-positive output or invalid map entries preserve the original plan.
+     * When planner integration is disabled, the original plan is always returned unchanged.
      */
     public static ICraftingPlan attachExecutionMetadata(ICraftingPlan plan, BigInteger output,
             Map<IPatternDetails, BigInteger> tasks, Map<AEKey, BigInteger> infiniteInputs) {
+        if (!PlannerIntegration.enabled()) return plan;
         // Reject an unreadable metadata replacement before touching the complete original plan.
         if (output == null || output.signum() <= 0 || tasks == null || infiniteInputs == null
                 || tasks.entrySet().stream().anyMatch(entry -> entry.getKey() == null

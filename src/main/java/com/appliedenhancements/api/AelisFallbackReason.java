@@ -12,11 +12,13 @@ public enum AelisFallbackReason {
     ORDERED_CHOICE,
     COMPATIBILITY,
     INTERNAL_ERROR,
-    OTHER;
+    OTHER,
+    INTEGRATION_DISABLED;
 
     public static AelisFallbackReason fromDetail(String detail) {
         if (detail == null || detail.isBlank()) return NONE;
         var value = detail.toLowerCase(java.util.Locale.ROOT);
+        if (value.equals("integration_disabled")) return INTEGRATION_DISABLED;
         if (value.contains("internal")) return INTERNAL_ERROR;
         if (value.equals("invalid_request_amount") || value.equals("calculation_root_changed")) return INVALID_REQUEST;
         if (value.contains("overflow")) return OVERFLOW;

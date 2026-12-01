@@ -3,6 +3,7 @@ package com.appliedenhancements;
 import org.slf4j.Logger;
 
 import com.appliedenhancements.config.ConfigFileMigration;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.github.appliedenhancements.network.CraftingCalculationProgressPayload;
 import com.github.appliedenhancements.network.CraftingCalculationPathPayload;
 import com.appliedenhancements.network.NetworkHandler;
@@ -37,12 +38,14 @@ public class AppliedEnhancements {
     public static final Logger LOGGER = LogUtils.getLogger();
 
     public AppliedEnhancements(IEventBus modEventBus, ModContainer modContainer) {
-        modEventBus.addListener(this::commonSetup);
-        modEventBus.addListener(this::registerPayloads);
-        ServerConfigSyncEvents.register(modEventBus);
+        if (PlannerIntegration.enabled()) {
+            modEventBus.addListener(this::commonSetup);
+            modEventBus.addListener(this::registerPayloads);
+            ServerConfigSyncEvents.register(modEventBus);
+        }
 
         ConfigFileMigration.migrate(FMLPaths.CONFIGDIR.get());
-        modContainer.registerConfig(ModConfig.Type.COMMON, Config.SPEC, "appliedenhancements-common.toml");
+        modContainer.registerConfig(ModConfig.Type.COMMON, Config.SPEC, ConfigFileMigration.COMMON_FILE);
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {
@@ -54,7 +57,7 @@ public class AppliedEnhancements {
     }
 
     private void registerPayloads(final RegisterPayloadHandlersEvent event) {
-        final PayloadRegistrar registrar = event.registrar("11");
+        final PayloadRegistrar registrar = event.registrar("12");
         NetworkHandler.register(registrar);
         ServerConfigSyncPayload.register(registrar);
         CraftingCalculationProgressPayload.register(registrar);

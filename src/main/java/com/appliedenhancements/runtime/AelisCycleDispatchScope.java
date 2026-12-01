@@ -3,6 +3,7 @@ package com.appliedenhancements.runtime;
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.crafting.ICraftingProvider;
 import com.appliedenhancements.api.AelisCycleRuntimeController;
+import com.appliedenhancements.config.PlannerIntegration;
 import java.util.ArrayList;
 import java.util.function.Supplier;
 
@@ -25,12 +26,14 @@ public final class AelisCycleDispatchScope implements AutoCloseable {
     }
 
     public static AelisCycleRuntimeController currentRuntime() {
+        if (!PlannerIntegration.enabled()) return null;
         var current = CURRENT.get();
         return current == null ? null : current.get();
     }
 
     public static Iterable<ICraftingProvider> providers(
             IPatternDetails pattern, Iterable<ICraftingProvider> providers) {
+        if (!PlannerIntegration.enabled()) return providers;
         var current = CURRENT.get();
         var runtime = current == null ? null : current.get();
         if (current == null) {

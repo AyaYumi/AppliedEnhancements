@@ -9,6 +9,7 @@ import com.appliedenhancements.api.AelisSmartDoublingApi;
 import com.extendedae_plus.api.smartDoubling.ISmartDoublingAwarePattern;
 import java.lang.reflect.Proxy;
 import java.util.Map;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 class SmartDoublingBypassTest {
@@ -22,6 +23,7 @@ class SmartDoublingBypassTest {
         assertFalse(AelisSmartDoublingApi.isExternallyManaged(pattern));
     }
 
+    @Tag("integration-enabled")
     @Test void allEnabledTasksBypassLocalRewriteAndKeepSamePlan() {
         var enabled = aware(new boolean[]{true});
         var plan = plan(Map.of(enabled, 17L));
@@ -29,6 +31,7 @@ class SmartDoublingBypassTest {
                 ignored -> { throw new AssertionError("Native task must not be rewritten"); }));
     }
 
+    @Tag("integration-enabled")
     @Test void mixedPlanOnlyExposesDisabledTasksToRewrite() {
         var enabled = aware(new boolean[]{true});
         var disabled = aware(new boolean[]{false});
@@ -72,6 +75,7 @@ class SmartDoublingBypassTest {
         assertEquals(Map.of(wrapper, 2L, original, 1L), result.projected());
     }
 
+    @Tag("integration-enabled")
     @Test void optionalRewriteFailureReturnsOriginalExecutablePlan() {
         var plan = plan(Map.of(aware(new boolean[]{false}), 17L));
         assertSame(plan, assertDoesNotThrow(() -> AelisCraftingPlanRewrite.rewriteOrdinaryPatterns(plan,

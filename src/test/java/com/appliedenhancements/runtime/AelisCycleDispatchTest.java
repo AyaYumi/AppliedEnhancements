@@ -13,8 +13,10 @@ import com.appliedenhancements.test.TestAEKey;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+@Tag("integration-enabled")
 class AelisCycleDispatchTest {
     private final AEKey pattern = new TestAEKey("cycle_pattern");
     private final AEKey nextPattern = new TestAEKey("next_pattern");

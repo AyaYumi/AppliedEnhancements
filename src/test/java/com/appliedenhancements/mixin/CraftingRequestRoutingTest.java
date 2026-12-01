@@ -15,7 +15,6 @@ import com.appliedenhancements.Config;
 import com.appliedenhancements.CraftingOrderMode;
 import com.appliedenhancements.api.AelisCraftingRequest;
 import com.appliedenhancements.api.AelisExactRequest;
-import com.appliedenhancements.runtime.CraftingPlannerIntervention;
 import com.appliedenhancements.runtime.CraftingSubmissionScope;
 import com.appliedenhancements.runtime.ExactRequestScope;
 import com.appliedenhancements.test.TestAEKey;
@@ -43,29 +42,27 @@ import org.objectweb.asm.commons.SimpleRemapper;
 import org.objectweb.asm.tree.ClassNode;
 
 /** Execute the actual Mixin handlers against small host fixtures without starting Minecraft. */
+@org.junit.jupiter.api.Tag("integration-enabled")
 public class CraftingRequestRoutingTest {
     private static final AEKey OUTPUT = new TestAEKey("submitted_output");
     private static final CalculationStrategy STRATEGY = CalculationStrategy.REPORT_MISSING_ITEMS;
     private Field cached;
-    private Object oldMode, oldProgress, oldAutomatic;
+    private Object oldMode, oldProgress;
 
     @BeforeEach
-    void configureInputWithoutEnablingAelis() throws Exception {
+    void configureInput() throws Exception {
         cached = ModConfigSpec.ConfigValue.class.getDeclaredField("cachedValue");
         cached.setAccessible(true);
         oldMode = cached.get(Config.MAX_CRAFTING_ORDER_AMOUNT);
         oldProgress = cached.get(Config.ENABLE_PROGRESS_DISPLAY);
-        oldAutomatic = cached.get(Config.ENABLE_AUTOMATIC_AELIS_PLANNER);
         cached.set(Config.MAX_CRAFTING_ORDER_AMOUNT, CraftingOrderMode.BIG_INTEGER);
         cached.set(Config.ENABLE_PROGRESS_DISPLAY, true);
-        cached.set(Config.ENABLE_AUTOMATIC_AELIS_PLANNER, false);
     }
 
     @AfterEach
     void restoreConfiguration() throws Exception {
         cached.set(Config.MAX_CRAFTING_ORDER_AMOUNT, oldMode);
         cached.set(Config.ENABLE_PROGRESS_DISPLAY, oldProgress);
-        cached.set(Config.ENABLE_AUTOMATIC_AELIS_PLANNER, oldAutomatic);
         assertNull(CraftingSubmissionScope.request());
         assertNull(CraftingSubmissionScope.progress());
         assertNull(ExactRequestScope.current());
@@ -74,7 +71,7 @@ public class CraftingRequestRoutingTest {
     @ParameterizedTest
     @ValueSource(strings = {"1000", "2147483648", "9223372036854775807", "9223372036854775808",
             "100000000000000000000000000000000000000000000000000"})
-    void everyQuantityUsesHostConfirmationWithoutSelectingAPlanner(String decimal) throws Throwable {
+    void everyQuantityUsesHostConfirmation(String decimal) throws Throwable {
         var menu = fixture(CraftAmountMenuMixin.class, AmountMenu.class,
                 "appliedenhancements$confirmExact", "appeng/menu/me/crafting/CraftAmountMenu");
         var amount = new BigInteger(decimal);
@@ -85,7 +82,6 @@ public class CraftingRequestRoutingTest {
         assertFalse(menu.missing);
         if (amount.bitLength() <= 31) assertNull(menu.submission);
         else assertEquals(amount, menu.submission.amount());
-        assertFalse(CraftingPlannerIntervention.enabled());
     }
 
     @Test
@@ -141,26 +137,12 @@ public class CraftingRequestRoutingTest {
             assertSame(menu.progress, CraftingSubmissionScope.progress());
             assertSame(menu.appliedenhancements$submittedQuantity, CraftingSubmissionScope.request());
             assertNull(ExactRequestScope.current());
-            assertFalse(CraftingPlannerIntervention.enabled());
             return future;
         };
         assertSame(future, invoke(menu, "appliedenhancements$trackCalculationProgress",
                 null, null, requester, OUTPUT,
                 amount.min(BigInteger.valueOf(Integer.MAX_VALUE)).longValueExact(), STRATEGY, host));
         assertEquals(1, calls[0]);
-    }
-
-    @Test
-    void bigIntegerQuantityDoesNotEnableAelisDuringHostExecution() throws Throwable {
-        var calculation = fixture(AelisCraftingCalculationMixin.class, Calculation.class,
-                "molecularmanipulator$trackAelisCalculation", null);
-        calculation.appliedenhancements$submittedExactAmount = new AelisExactRequest(BigInteger.TEN.pow(50));
-        Operation<ICraftingPlan> host = arguments -> {
-            assertNull(ExactRequestScope.current());
-            assertFalse(CraftingPlannerIntervention.enabled());
-            return null;
-        };
-        assertNull(invoke(calculation, "molecularmanipulator$trackAelisCalculation", host));
     }
 
     @Test
@@ -171,7 +153,6 @@ public class CraftingRequestRoutingTest {
         var failure = new IllegalStateException("host failure");
         Operation<Void> host = arguments -> {
             assertSame(menu.appliedenhancements$submittedQuantity, CraftingSubmissionScope.request());
-            assertFalse(CraftingPlannerIntervention.enabled());
             throw failure;
         };
         assertSame(failure, assertThrows(IllegalStateException.class,
@@ -195,7 +176,6 @@ public class CraftingRequestRoutingTest {
             this.autoStart = autoStart;
             submission = CraftingSubmissionScope.request();
             assertNull(ExactRequestScope.current());
-            assertFalse(CraftingPlannerIntervention.enabled());
         }
     }
 
@@ -206,12 +186,6 @@ public class CraftingRequestRoutingTest {
             assertTrue(enabled);
             return progress;
         }
-    }
-
-    public static class Calculation {
-        public boolean molecularmanipulator$aelisEnabled;
-        public CraftingCalculationProgressHandle molecularmanipulator$calculationProgress;
-        public AelisExactRequest appliedenhancements$submittedExactAmount;
     }
 
     private static Object invoke(Object fixture, String name, Object... arguments) throws Throwable {

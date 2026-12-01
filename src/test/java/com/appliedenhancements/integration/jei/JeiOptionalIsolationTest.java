@@ -23,7 +23,7 @@ class JeiOptionalIsolationTest {
 
     @Test
     void jeiImportsStayInsideOptionalIntegrationPackage() throws IOException {
-        Path sourceRoot = Path.of(System.getProperty("user.dir"))
+        Path sourceRoot = Path.of(System.getProperty("appliedenhancements.test.projectDir", "."))
                 .resolve("src/main/java");
         Path allowedRoot = sourceRoot.resolve(
                 "com/appliedenhancements/integration/jei");

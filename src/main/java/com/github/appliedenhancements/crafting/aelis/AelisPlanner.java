@@ -22,6 +22,7 @@ import appeng.crafting.pattern.AEStonecuttingPattern;
 import com.appliedenhancements.Config;
 import com.appliedenhancements.api.AelisCycleExecutionPlan;
 import com.appliedenhancements.api.AelisCycleSeedPolicy;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.mixin.AelisChildSimulationStateAccessor;
 import com.appliedenhancements.mixin.CraftingSimulationStateLongSafetyAccessor;
 import com.appliedenhancements.storage.InfiniteStorageSupport;
@@ -84,6 +85,7 @@ public final class AelisPlanner {
     }
 
     public static final class Session {
+        private static final Result DISABLED = Result.fallback("integration_disabled", 0, 0, 0, 0, 0, null);
         private final int maxNodes;
         private final long compileBudgetNanos;
         private final PauseCheckpoint pauseCheckpoint;
@@ -120,6 +122,7 @@ public final class AelisPlanner {
         public Result tryExecute(CraftingTreeNode requestedRoot, CraftingSimulationState inventory,
                 long requestedAmount, boolean simulation, KeyCounter missingItems)
                 throws InterruptedException {
+            if (!PlannerIntegration.enabled()) return DISABLED;
             try (var seeds = new AelisIgnoredSeedScope(inventory)) {
                 var result = tryExecuteWithSeeds(requestedRoot, inventory, requestedAmount, simulation, missingItems);
                 if (result.applied()) seeds.commit();

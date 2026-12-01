@@ -18,12 +18,10 @@ import com.appliedenhancements.api.AelisExactCraftingPlanApi;
 import com.appliedenhancements.api.AelisExactRequest;
 import com.appliedenhancements.runtime.CraftingSubmissionScope;
 import com.appliedenhancements.runtime.ExactRequestScope;
-import com.appliedenhancements.Config;
 import com.github.appliedenhancements.integration.ae2.CraftingCalculationProgressHandle;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPath;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPathCarrier;
 import com.github.appliedenhancements.integration.ae2.AelisBigIntegerCraftAmountsCarrier;
-import com.appliedenhancements.runtime.CraftingPlannerIntervention;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -69,8 +67,6 @@ public abstract class AelisCraftingCalculationMixin {
     public abstract boolean isSimulation();
 
     @Unique
-    private boolean molecularmanipulator$aelisEnabled;
-    @Unique
     private boolean molecularmanipulator$interactiveRequest;
     @Unique
     private AelisCraftingPlanner molecularmanipulator$aelisSession;
@@ -91,11 +87,10 @@ public abstract class AelisCraftingCalculationMixin {
     private boolean appliedenhancements$exactProbeShortage;
 
     @Inject(method = "<init>", at = @At("RETURN"))
-    private void molecularmanipulator$checkAelisEnabled(Level level, IGrid grid,
+    private void molecularmanipulator$captureRequest(Level level, IGrid grid,
             ICraftingSimulationRequester requester, GenericStack output,
             CalculationStrategy strategy, CallbackInfo callback) {
         molecularmanipulator$calculationProgress = CraftingSubmissionScope.progress();
-        molecularmanipulator$aelisEnabled = molecularmanipulator$shouldEnableAelis();
         var submitted = CraftingSubmissionScope.request();
         if (submitted != null && submitted.output().equals(output.what())
                 && submitted.amount().bitLength() > 63
@@ -107,19 +102,10 @@ public abstract class AelisCraftingCalculationMixin {
         molecularmanipulator$interactiveRequest = source != null && source.player().isPresent();
     }
 
-    @Unique
-    private static boolean molecularmanipulator$shouldEnableAelis() {
-        return Config.ENABLE_AUTOMATIC_AELIS_PLANNER.get();
-    }
-
     @WrapMethod(method = "run")
     private ICraftingPlan molecularmanipulator$trackAelisCalculation(
             Operation<ICraftingPlan> original) {
-        var aelisEnabled = molecularmanipulator$aelisEnabled || ExactRequestScope.current() != null;
         var progress = molecularmanipulator$calculationProgress;
-        if (!aelisEnabled) {
-            return original.call();
-        }
 
         boolean backgroundSlot = false;
         boolean interactiveSlot = false;
@@ -336,9 +322,8 @@ public abstract class AelisCraftingCalculationMixin {
         molecularmanipulator$aelisNodeCount = -1;
         molecularmanipulator$calculationPath = AelisCalculationPath.AE2_NATIVE;
         var progress = molecularmanipulator$calculationProgress;
-        var aelisEnabled = molecularmanipulator$aelisEnabled || ExactRequestScope.current() != null;
 
-        if (!aelisEnabled || containerItems != null) {
+        if (containerItems != null) {
             original.call(tree, inventory, requestedAmount, containerItems);
             return;
         }
@@ -427,8 +412,7 @@ public abstract class AelisCraftingCalculationMixin {
             boolean simulation, long amount,
             CallbackInfoReturnable<CraftingPlan> callback) {
         var submitted = ExactRequestScope.appliedSubmission();
-        if (submitted == null && (!CraftingPlannerIntervention.enabled()
-                || molecularmanipulator$calculationPath != AelisCalculationPath.AELIS)) return;
+        if (submitted == null && molecularmanipulator$calculationPath != AelisCalculationPath.AELIS) return;
         var plan = callback.getReturnValue();
         if ((Object) plan instanceof AelisCalculationPathCarrier carrier) {
             // An external API caller may already have attached the actual path.
@@ -447,7 +431,6 @@ public abstract class AelisCraftingCalculationMixin {
     private void molecularmanipulator$beginCraftAttempt(
             boolean simulation, long amount,
             CallbackInfoReturnable<CraftingPlan> callback) {
-        if (!CraftingPlannerIntervention.enabled()) return;
         var progress = molecularmanipulator$calculationProgress;
         if (progress != null) {
             progress.beginAttempt(simulation);
@@ -461,8 +444,7 @@ public abstract class AelisCraftingCalculationMixin {
             CraftingCalculation calculation,
             long amount,
             Operation<CraftingPlan> original) {
-        if (!CraftingPlannerIntervention.enabled()
-                || molecularmanipulator$calculationPath != AelisCalculationPath.AELIS) {
+        if (molecularmanipulator$calculationPath != AelisCalculationPath.AELIS) {
             return original.call(inventory, calculation, amount);
         }
         var progress = molecularmanipulator$calculationProgress;
@@ -476,9 +458,6 @@ public abstract class AelisCraftingCalculationMixin {
             target = "Lappeng/crafting/CraftingTreeNode;getNodeCount()J"))
     private long molecularmanipulator$useAggregatedNodeCount(CraftingTreeNode tree,
             Operation<Long> original) {
-        if (!CraftingPlannerIntervention.enabled()) {
-            return original.call(tree);
-        }
         return molecularmanipulator$aelisNodeCount >= 0
                 ? molecularmanipulator$aelisNodeCount
                 : original.call(tree);

@@ -5,7 +5,7 @@ import appeng.api.stacks.KeyCounter;
 /**
  * Public API for AE2 crafting providers that need an explicit scheduling-batch boundary.
  *
- * <p>During one AE2 crafting-CPU scheduling pass, the first call to
+ * <p>With integration enabled, during one AE2 crafting-CPU scheduling pass, the first call to
  * {@code ICraftingProvider.pushPattern} for an implementing provider is preceded by
  * {@link #appliedenhancements$beginAdaptiveBatch(KeyCounter[])}. Every later push to the
  * same provider in that pass belongs to the same batch. The batch is closed exactly once

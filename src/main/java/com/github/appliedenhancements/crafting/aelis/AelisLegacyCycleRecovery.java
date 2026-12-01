@@ -6,6 +6,7 @@ import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 import com.appliedenhancements.api.AelisCycleExecutionPlan;
 import com.appliedenhancements.api.AelisCycleSeedPolicy;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.SmartDoublingPatternAccess;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -24,6 +25,7 @@ public final class AelisLegacyCycleRecovery {
 
     public static Recovery prove(Map<IPatternDetails, Long> remaining, KeyCounter inventory,
             GenericStack output, AelisCycleSeedPolicy policy) {
+        if (!PlannerIntegration.enabled()) return null;
         if (remaining.keySet().stream().noneMatch(pattern -> SmartDoublingPatternAccess.resolve(pattern) != null)
                 || output == null || output.amount() <= 0) return null;
         var normalized = new LinkedHashMap<IPatternDetails, Long>();

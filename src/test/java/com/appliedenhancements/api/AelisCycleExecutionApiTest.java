@@ -29,8 +29,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import net.minecraft.network.chat.Component;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+@Tag("integration-enabled")
 class AelisCycleExecutionApiTest {
     @Test void exactCyclicSubsetSurvivesRepeatedPlanCopiesWithoutUsingAllCraftedOutputs() {
         var key = new TestAEKey("ordinary_and_cyclic_output");

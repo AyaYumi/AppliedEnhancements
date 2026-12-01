@@ -1,18 +1,14 @@
 package com.appliedenhancements.client.menu;
 
-import com.appliedenhancements.AppliedEnhancements;
 import com.appliedenhancements.integration.ae2.NetworkItemContextMenuScreenBridge;
 import com.appliedenhancements.integration.ae2.PatternQuickMoveScreenBridge;
-import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.bus.api.EventPriority;
-import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.event.RenderTooltipEvent;
 import net.minecraft.client.Minecraft;
 
 /** Handles screen inputs whose Minecraft implementations are interface defaults. */
-@EventBusSubscriber(modid = AppliedEnhancements.MODID, value = Dist.CLIENT)
 public final class NetworkItemContextMenuClientEvents {
     private NetworkItemContextMenuClientEvents() {
     }
