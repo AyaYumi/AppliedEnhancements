@@ -3,6 +3,7 @@ package com.appliedenhancements.mixin;
 import appeng.api.config.Actionable;
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.IGrid;
+import appeng.api.networking.crafting.ICraftingLink;
 import appeng.api.networking.crafting.ICraftingPlan;
 import appeng.api.networking.crafting.ICraftingProvider;
 import appeng.api.networking.crafting.ICraftingRequester;
@@ -20,6 +21,7 @@ import com.appliedenhancements.api.AelisCycleRuntimeController;
 import com.appliedenhancements.runtime.AelisCycleDispatchScope;
 import com.appliedenhancements.runtime.AdvancedAeCycleRecovery;
 import com.appliedenhancements.runtime.QuantumCycleDispatch;
+import com.appliedenhancements.runtime.AdvancedAeBatchDispatch;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -45,6 +47,9 @@ public abstract class AdvancedAeCraftingCycleMixin implements QuantumCycleDispat
     @Shadow public abstract GenericStack getFinalJobOutput();
     @Shadow public abstract boolean hasJob();
     @Shadow public abstract long getWaitingFor(AEKey key);
+    @Shadow public abstract ICraftingLink getLastLink();
+    @Shadow public abstract void setJobSuspended(boolean suspended);
+    @Shadow private void postChange(AEKey key) { throw new AssertionError(); }
     @Shadow public abstract void cancel();
     @Shadow private void finishJob(boolean success) { throw new AssertionError(); }
 
@@ -85,11 +90,18 @@ public abstract class AdvancedAeCraftingCycleMixin implements QuantumCycleDispat
     @WrapMethod(method = "executeCrafting")
     private int appliedenhancements$withCycleScope(int maxPatterns, CraftingService craftingService,
             IEnergyService energyService, Level level, Operation<Integer> original) {
+        if (appliedenhancements$dispatchDepth != 0) return 0;
         try (var scope = AelisCycleDispatchScope.open(() -> appliedenhancements$cycleRuntime)) {
             int executed;
             appliedenhancements$dispatchDepth++;
             try {
-                executed = original.call(maxPatterns, craftingService, energyService, level);
+                var runtime = appliedenhancements$cycleRuntime;
+                var link = runtime == null || !runtime.hasActiveSeedProtection() ? null : getLastLink();
+                executed = link == null ? 0 : AdvancedAeBatchDispatch.execute(this, runtime,
+                        link.getCraftingID(), getInventory(), maxPatterns, craftingService, energyService, level,
+                        this::postChange, () -> setJobSuspended(true));
+                executed = executed == 0 ? original.call(maxPatterns, craftingService, energyService, level)
+                        : Math.max(0, executed);
             } finally {
                 appliedenhancements$dispatchDepth--;
             }

@@ -474,6 +474,12 @@ For each insertion, retain the job's waiting-inventory reference before calling 
 
 ### Shared batch execution
 
+Use `AelisCpuBatchExecutor.tryDispatch(...)` to dispatch two or more independent copies of a fixed-input pattern. Pass the job's runtime, CPU stock and live waiting ledger, plus a limit bounded by the task count, CPU budget and provider capacity. The executor reserves only inputs already in stock, checks power and room for all outputs and containers, and registers expected returns before handing the aggregate input slots and craft count to the provider. The delivery callback calls `own.run()` at durable acceptance; the accounting callback debits the same count even if provider cleanup fails after acceptance. A zero result leaves the task uncommitted and permits the existing guarded single-copy path. The CPU still owns return callbacks, final-output retention, persistence, and virtual-output completion.
+
+With AELIS enabled, AdvancedAE quantum CPUs use this executor for protected jobs with a NeoECOAE parallel provider. Ordinary jobs keep their existing dispatch path. The executor does not cross an AELIS step, reuse in-flight products in the same batch, or change NeoECOAE's own planner or CPU scheduling.
+
+For providers with a different material contract, the lower-level transaction is available:
+
 Use `AelisBatchExecutionContext.acquire(runtime, patternDefinition, source)` on independent CPUs. Native scheduling hooks use `acquire(patternDefinition, source)` to pick up the active runtime. Pass the job's controller for cycle protection or use a null runtime for ordinary inventory access.
 
 1. Skip the dispatch if `inventory()` is null. Use `maximumCrafts()` as a scheduling bound and check actual stock, capacity and permissions. Use the same inventory view for the first extraction, additional inputs and refunds. Acquiring it again can reset the available cycle budget. `hasCycleProtection()` identifies inventory that must pass through cycle guards, including infinite inputs.

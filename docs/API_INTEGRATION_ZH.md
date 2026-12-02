@@ -443,6 +443,12 @@ if (jobTag.contains("cycleRuntime")) {
 
 ### 共享投料事务
 
+固定输入样板可通过 `AelisCpuBatchExecutor.tryDispatch(...)` 一次派发两份或更多相互独立的配方。传入订单控制器、CPU 库存、实际待返还账本及次数上限（取剩余任务、CPU 预算和提供器容量的最小值）。执行器只从当前库存扣料，检查能量和产物、容器的账本余量，并在向提供器传递聚合输入槽与执行次数之前登记待回料。提供器持久接收后立即调用 `own.run()`；即使接收后的清理失败，记账回调仍扣减已接受次数。返回 `0` 表示没有提交任务，可走原有的受保护单次派发。回料通知、最终产物暂存、持久化及虚拟产物结算仍由 CPU 负责。
+
+启用 AELIS 时，AdvancedAE 量子 CPU 会对有 NeoECOAE 并行提供器的受保护订单使用此执行器。普通订单沿用原派发路径。执行器不跨循环步骤、不把在途产物算作当批输入，也不改变 NeoECOAE 自身的规划器或 CPU 调度。
+
+使用不同物料交付协议的提供器可以接入底层事务：
+
 独立 CPU 调用 `AelisBatchExecutionContext.acquire(runtime, patternDefinition, source)`。原生调度钩子用 `acquire(patternDefinition, source)` 读取当前运行时。循环订单传入自己的控制器，普通库存访问可传 null。
 
 1. `inventory()` 为 null 时跳过派发。用 `maximumCrafts()` 限定本次次数，并检查实际材料、容量和权限。首份抽料、追加抽料和退款使用同一视图，重新获取可能重置循环预算。`hasCycleProtection()` 表示包括无限输入在内的材料仍须经过循环保护。

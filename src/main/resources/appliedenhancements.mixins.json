@@ -13,6 +13,7 @@
     "AdvancedAeTickDispatchMixin",
     "AdvancedAeOrderCompletionMixin",
     "EcoExternalCpuFastPathMixin",
+    "EcoExternalCpuDispatchMixin",
     "UselessSmartDoublingPlanMixin",
     "AE2WTLibCraftingTerminalHandlerMixin",
     "AECraftingPatternInputMixin",

@@ -1,6 +1,7 @@
 package com.appliedenhancements.mixin;
 
 import appeng.api.config.Actionable;
+import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.IGrid;
 import appeng.api.networking.crafting.ICraftingLink;
 import appeng.api.networking.crafting.ICraftingPlan;
@@ -13,6 +14,7 @@ import appeng.api.stacks.GenericStack;
 import appeng.crafting.CraftingLink;
 import appeng.crafting.inv.ListCraftingInventory;
 import appeng.me.service.CraftingService;
+import com.appliedenhancements.runtime.AdvancedAeBatchDispatch;
 import com.appliedenhancements.runtime.DataEnergisticsOrderCompletion;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -34,7 +36,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Pseudo
 // Apply after default-priority CPU observers, matching the Forge integration.
 @Mixin(targets = "net.pedroksl.advanced_ae.common.logic.AdvCraftingCPULogic", remap = false, priority = 900)
-public abstract class AdvancedAeOrderCompletionMixin {
+public abstract class AdvancedAeOrderCompletionMixin implements AdvancedAeBatchDispatch.OrderCompletion {
     @Shadow public abstract GenericStack getFinalJobOutput();
     @Shadow public abstract ICraftingLink getLastLink();
     @Shadow public abstract boolean hasJob();
@@ -77,7 +79,25 @@ public abstract class AdvancedAeOrderCompletionMixin {
     private void appliedenhancements$recordAcceptedOrderOutput(ListCraftingInventory waiting,
             AEKey key, long amount, Actionable mode, Operation<Void> original) {
         original.call(waiting, key, amount, mode);
-        if (mode == Actionable.MODULATE && amount > 0 && key.equals(appliedenhancements$orderKey)) {
+        if (mode == Actionable.MODULATE && key.equals(appliedenhancements$orderKey)) {
+            appliedenhancements$queueOrderOutput(amount);
+        }
+    }
+
+    @Override
+    public void appliedenhancements$recordBatchOrderOutputs(IPatternDetails pattern, long crafts) {
+        if (appliedenhancements$orderKey == null) return;
+        for (var output : pattern.getOutputs()) {
+            if (output.what().equals(appliedenhancements$orderKey)) {
+                appliedenhancements$queueOrderOutput(Math.multiplyExact(output.amount(), crafts));
+            }
+        }
+        appliedenhancements$drainOrderCompletion();
+    }
+
+    @Unique
+    private void appliedenhancements$queueOrderOutput(long amount) {
+        if (amount > 0) {
             appliedenhancements$pendingOrderCompletion = Math.addExact(
                     appliedenhancements$pendingOrderCompletion, amount);
         }
