@@ -301,15 +301,27 @@ public final class Config {
         builder.comment("Standalone enhanced ME devices", "独立增强 ME 设备")
                 .translation("appliedenhancements.config.section.enhanced_me").push("enhanced_me");
         ENHANCED_INTERFACE_SLOT_LIMIT = builder
-                .comment("Capacity of each enhanced ME interface slot in native units.", "增强 ME 接口每个槽位的容量，使用原生单位。")
+                .comment(
+                        "Capacity of each enhanced ME interface slot in native units.",
+                        "增强 ME 接口每个槽位的容量，使用原生单位。",
+                        "Range / 取值范围: 1 ~ 9223372036854775807",
+                        "Default / 默认值: 9223372036854775807")
                 .translation("appliedenhancements.config.enhanced_interface_slot_limit")
                 .defineInRange("interface_slot_limit", Long.MAX_VALUE, 1L, Long.MAX_VALUE);
         ENHANCED_IMPORT_BUS_TRANSFER_LIMIT = builder
-                .comment("Total units an enhanced import bus can move in one operation.", "增强输入总线单次操作最多搬运的总量。")
+                .comment(
+                        "Total units an enhanced import bus can move in one operation.",
+                        "增强输入总线单次操作最多搬运的总量。",
+                        "Range / 取值范围: 1 ~ 9223372036854775807",
+                        "Default / 默认值: 9223372036854775807")
                 .translation("appliedenhancements.config.enhanced_import_bus_transfer_limit")
                 .defineInRange("import_bus_transfer_limit", Long.MAX_VALUE, 1L, Long.MAX_VALUE);
         ENHANCED_EXPORT_BUS_TRANSFER_LIMIT = builder
-                .comment("Total units an enhanced export bus can move in one operation.", "增强输出总线单次操作最多搬运的总量。")
+                .comment(
+                        "Total units an enhanced export bus can move in one operation.",
+                        "增强输出总线单次操作最多搬运的总量。",
+                        "Range / 取值范围: 1 ~ 9223372036854775807",
+                        "Default / 默认值: 9223372036854775807")
                 .translation("appliedenhancements.config.enhanced_export_bus_transfer_limit")
                 .defineInRange("export_bus_transfer_limit", Long.MAX_VALUE, 1L, Long.MAX_VALUE);
         builder.pop();

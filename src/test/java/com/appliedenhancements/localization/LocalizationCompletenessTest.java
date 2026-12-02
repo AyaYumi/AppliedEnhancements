@@ -48,9 +48,11 @@ class LocalizationCompletenessTest {
             "\\btr\\(\\s*\"([A-Za-z0-9_.]+)\"");
     private static final Pattern CONFIG_TRANSLATION = Pattern.compile(
             "\\.translation\\(\"([^\"]+)\"\\)");
+    private static final String CONFIG_INTEGER = "(?:[\\d_]+[lL]?|Long\\.MAX_VALUE)";
     private static final Pattern CONFIG_RANGE = Pattern.compile(
             "(?s)\\.comment\\((.*?)\\)\\s*\\.translation\\(\"([^\"]+)\"\\)\\s*"
-                    + "\\.defineInRange\\(\"[^\"]+\",\\s*([\\d_]+),\\s*([\\d_]+),\\s*([\\d_]+)\\)");
+                    + "\\.defineInRange\\(\"[^\"]+\",\\s*" + CONFIG_INTEGER
+                    + ",\\s*(" + CONFIG_INTEGER + "),\\s*(" + CONFIG_INTEGER + ")\\)");
     private static final Pattern HAN_CHARACTER = Pattern.compile("\\p{IsHan}");
     private static final Pattern ENGLISH_CHARACTER = Pattern.compile("[A-Za-z]");
     private static final Pattern FORMAT_SPECIFIER = Pattern.compile(
@@ -208,8 +210,8 @@ class LocalizationCompletenessTest {
             while (ranges.find()) {
                 count++;
                 String key = ranges.group(2) + ".tooltip";
-                String lower = ranges.group(4).replace("_", "");
-                String upper = ranges.group(5).replace("_", "");
+                String lower = configBound(ranges.group(3));
+                String upper = configBound(ranges.group(4));
                 String bounds = lower + " ~ " + upper;
                 assertTrue(ranges.group(1).contains("Range / 取值范围: " + bounds),
                         key + " is missing bilingual TOML range documentation");
@@ -219,6 +221,11 @@ class LocalizationCompletenessTest {
             assertEquals(text.split("\\.defineInRange\\(", -1).length - 1, count,
                     source + " has unchecked numeric configuration ranges");
         }
+    }
+
+    private static String configBound(String bound) {
+        return bound.equals("Long.MAX_VALUE") ? Long.toString(Long.MAX_VALUE)
+                : bound.replace("_", "").replaceFirst("[lL]$", "");
     }
 
     @Test

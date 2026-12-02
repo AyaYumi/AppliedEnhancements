@@ -2,7 +2,7 @@
 
 [English](README.md) · [接口文档](docs/API_INTEGRATION_ZH.md) · [配置参考](CONFIGURATION.md)
 
-Applied Enhancements **1.1.9** 为 Minecraft 1.21.1 / NeoForge 提供 AE2 合成、
+Applied Enhancements **1.2.0** 为 Minecraft 1.21.1 / NeoForge 提供 AE2 合成、
 存储访问和样板终端增强，支持精确规划、循环 CPU 执行、共享批量投料与材料所有权
 事务，以及样板终端工具。
 
@@ -40,7 +40,7 @@ JEI 仍为可选，支持 19.27.0+；JEI 19.70.0.469 自身需要 NeoForge 21.1.
 ExtendedAE、AE2WTLib、AdvancedAE 和其他附属兼容均为可选；内部接口变化后的新版
 仍需实际运行验证。
 
-将 `appliedenhancements-1.1.9.jar` 放入客户端和服务端的 `mods` 目录。两端
+将 `appliedenhancements-1.2.0.jar` 放入客户端和服务端的 `mods` 目录。两端
 使用相同构建和相同的总开关值，并完整重启。开启端要求本模组载荷协议 `12`，
 关闭端不注册本模组的网络通道；模式不一致时无法连接。
 附属使用独立安装的公开 API，不嵌入本模组。
