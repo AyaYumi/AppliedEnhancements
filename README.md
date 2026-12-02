@@ -29,6 +29,9 @@ optimizations, terminal tools and integrations called explicitly by an addon.
 | Item actions | AE network context menu plus optional JEI recipe/search/extract/give integration |
 | Logging | No planning traces or startup configuration dumps; repeated faults are limited per category and globally by severity |
 
+Giant TNT is a standalone visual item, available without AELIS via `/give @s appliedenhancements:giant_tnt`.
+Its held and dropped model is twice as wide, tall and deep as vanilla TNT; the inventory icon stays slot-sized. It cannot be placed or ignited.
+
 ## Requirements and installation
 
 Java 21, Minecraft 1.21.1, NeoForge 21.1.220+ and AE2 19.2.17+ are required.

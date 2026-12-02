@@ -24,6 +24,9 @@ Applied Enhancements **1.1.9** 为 Minecraft 1.21.1 / NeoForge 提供 AE2 合成
 | 物品菜单 | ME 网络操作及可选 JEI 配方、搜索、抽取、作弊权限联动 |
 | 日志 | 不输出规划追踪或启动配置详情；故障日志按类别及严重程度全局限流 |
 
+巨型 TNT 是独立的外观物品，不需要开启 AELIS。用 `/give @s appliedenhancements:giant_tnt` 获取。
+手持和掉落时，模型边长是原版 TNT 的两倍；物品栏图标保持格子大小。目前不能放置或引爆。
+
 ## 安装
 
 需要 Java 21、Minecraft 1.21.1、NeoForge 21.1.220+、AE2 19.2.17+。
