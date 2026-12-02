@@ -1,5 +1,9 @@
 {
-  "item.appliedenhancements.giant_tnt": "巨型TNT",
+  "block.appliedenhancements.giant_tnt": "巨型 TNT",
+  "gui.appliedenhancements.giant_tnt.configure_first": "引爆前请先右键并保存爆破范围。",
+  "gui.appliedenhancements.giant_tnt.no_drops": "爆破不会产生方块掉落物，也不会掉落容器内物品。",
+  "gui.appliedenhancements.giant_tnt.size": "爆破范围（各轴边长，单位：格）",
+  "gui.appliedenhancements.giant_tnt.save": "保存",
   "gui.appliedenhancements.calculation_result.title": "合成计划 · %s · %s",
   "gui.appliedenhancements.calculation_result.title_timed": "合成计划 · %s · %s · 总用时 %s",
   "gui.appliedenhancements.calculation_result.path.aelis": "AELIS",

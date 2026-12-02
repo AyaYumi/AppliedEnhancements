@@ -1,5 +1,9 @@
 {
-  "item.appliedenhancements.giant_tnt": "Giant TNT",
+  "block.appliedenhancements.giant_tnt": "Giant TNT",
+  "gui.appliedenhancements.giant_tnt.configure_first": "Right-click and save the blast size before igniting.",
+  "gui.appliedenhancements.giant_tnt.no_drops": "The blast drops no blocks or container contents.",
+  "gui.appliedenhancements.giant_tnt.size": "Blast size (blocks per axis)",
+  "gui.appliedenhancements.giant_tnt.save": "Save",
   "gui.appliedenhancements.calculation_result.title": "Craft Plan · %s · %s",
   "gui.appliedenhancements.calculation_result.title_timed": "Craft Plan · %s · %s · %s total",
   "gui.appliedenhancements.calculation_result.path.aelis": "AELIS",

@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 
 import com.appliedenhancements.config.ConfigFileMigration;
 import com.appliedenhancements.config.PlannerIntegration;
+import com.appliedenhancements.tnt.GiantTnt;
 import com.github.appliedenhancements.network.CraftingCalculationProgressPayload;
 import com.github.appliedenhancements.network.CraftingCalculationPathPayload;
 import com.appliedenhancements.network.NetworkHandler;
@@ -20,7 +21,6 @@ import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
-import net.neoforged.neoforge.registries.DeferredRegister;
 
 /**
  * Applied Enhancements - Universal AE2 system enhancements
@@ -39,9 +39,7 @@ public class AppliedEnhancements {
     public static final Logger LOGGER = LogUtils.getLogger();
 
     public AppliedEnhancements(IEventBus modEventBus, ModContainer modContainer) {
-        DeferredRegister.Items items = DeferredRegister.createItems(MODID);
-        items.registerSimpleItem("giant_tnt");
-        items.register(modEventBus);
+        GiantTnt.register(modEventBus);
 
         if (PlannerIntegration.enabled()) {
             modEventBus.addListener(this::commonSetup);
