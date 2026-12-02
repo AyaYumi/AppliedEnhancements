@@ -9,8 +9,9 @@ API integration: [English](docs/API_INTEGRATION.md) · [中文](docs/API_INTEGRA
 ## Startup mode
 
 **AE2 stays native by default.** The existing `crafting.aelis.enable_automatic_planner`
-key is the master switch for **everything this mod does to AE2**, not just planner
-selection. To opt in, edit the existing section on **both client and server**:
+key is the master switch for patches to **native AE2 behavior**, not just planner
+selection. Standalone enhanced devices are independent. To opt in to the patches,
+edit the existing section on **both client and server**:
 
 ```toml
 [crafting.aelis]
@@ -38,7 +39,7 @@ A default of `true` for a cache or screen is not an exception.
 | `crafting.max_crafting_order_amount` | DISABLED | Host input, long input or BigInteger input; submitted requests keep the host planning flow |
 | `crafting.enable_progress_display` | false | Calculation progress and planner-path display |
 | `crafting.enable_enhanced_material_calculation` | false | Enhanced preview stock/crafting/missing statistics |
-| `crafting.aelis.enable_automatic_planner` | false | Startup master for all AE2 changes, including explicit API actions; both sides must match |
+| `crafting.aelis.enable_automatic_planner` | false | Startup master for patches to native AE2, including explicit API actions; both sides must match |
 | `crafting.aelis.enable_plan_screen` | true | Local client AELIS plan-review screen; false keeps AE2's original confirmation screen without changing planning or execution |
 | `crafting.aelis.enable_big_integer_planning` | true | Arithmetic preference for automatic AELIS; with the master on, explicit exact service requests remain exact even if this preference is false |
 | `crafting.aelis.max_nodes` | 100000 | 1000–1,000,000 nodes per attempt |
@@ -54,8 +55,7 @@ A default of `true` for a cache or screen is not an exception.
 | `performance.io_bus.enable_slot_routing` | true | Validated import/export routing hints |
 | `storage.infinite.enable_listing_limit_bypass` | false | Explicitly marked infinite cells supply without finite listing limits |
 
-The reference covers 18 options in 9 sections. All option and section names,
-tooltips and enum choices have English and Simplified Chinese translations.
+These options and their sections, tooltips and enum choices have English and Simplified Chinese translations.
 With the master on, Configured 2.6.3 also uses the localized enum labels and
 translated tooltips. Generated TOML comments include both languages, numeric
 ranges and allowed values. Keep the stored identifiers below when editing TOML.
@@ -86,6 +86,21 @@ retain their own behavior; this switch controls Applied Enhancements only.
 | Packets and codecs | Register mod payloads for login/reload settings, calculation progress/path and material totals, exact quantities, graph requests/replies, waiting-input start, pattern moves and item extraction. Separately, extend AE2's own `CraftingStatus` read/write format with exact entry counts and batch data. **Off: no mod channels, sends or handlers, and no extra bytes in AE2 traffic.** |
 | Optional mods | AdvancedAE quantum CPU execution and saves; Data Energistics virtual order completion; Useless/ExtendedAE Plus smart-doubling compatibility and Omni/Molecular batch adapters; AE2 Crafting Tree totals and widget labels; ExtendedAE and AE2WTLib terminal controls and wireless amount handling; JEI item actions/bookmarks; Configured nested saves and translated enum labels/tooltips. None of these hooks is installed by Applied Enhancements when off. |
 | Public API | Explicit AELIS and legacy MaxFast requests cannot opt native AE2 into planning, plan rewrites or CPU execution. Addon registrations cannot activate terminal or inventory actions. Public Java types, pure value/metadata helpers, config, translations and the infinite-cell tag still exist. See the [API's disabled-mode contracts](docs/API_INTEGRATION.md#startup-mode-and-api-calls). |
+
+## Enhanced ME devices
+
+These options affect the standalone pink devices only, with or without AELIS.
+Edit `config/appliedenhancements-common.toml` on the server (or the host instance in single-player), then restart:
+
+```toml
+[enhanced_me]
+interface_slot_limit = 9223372036854775807
+import_bus_transfer_limit = 9223372036854775807
+export_bus_transfer_limit = 9223372036854775807
+```
+
+Each value is an integer from `1` to `9223372036854775807`, in native units (items or millibuckets for item and fluid storage). The interface limit applies **per slot** to storage and stock targets. The bus limits apply **per work cycle**, not per filter. The actual transfer still depends on the available inventory, capacity and AE2 network state. A long-capable AE2 local inventory can move a long amount in one operation; standard NeoForge item/fluid handlers still use `int` and ordinary chests have their normal stack and slot limits.
+Lowering the interface limit does not delete existing stock. Slots above the new limit can still be drained, but cannot accept more until they are below the limit.
 
 ## Planning and reservations
 
@@ -148,7 +163,7 @@ retry, cancellation or material ownership.
 ## 中文
 
 **默认保留原生 AE2。** `config/appliedenhancements-common.toml` 中已有的
-`crafting.aelis.enable_automatic_planner` 是本模组所有 AE2 增强的总开关，不只是自动规划。
+`crafting.aelis.enable_automatic_planner` 是本模组对原版 AE2 行为的补丁总开关，不只是自动规划；独立增强设备不受该开关限制。
 要启用，请在客户端和服务端已有的 `[crafting.aelis]` 节中都设置
 `enable_automatic_planner = true`，然后完整重启两端。模式在启动时、类变换前确定；
 重载配置、重进世界或重连均不切换模式。开启端要求本模组的协议 `12` 载荷，关闭端不注册
@@ -176,7 +191,7 @@ Mixin（包括访问器、方法调用桥接和标记接口）一律不应用；
 
 ### 其他配置项
 
-上方配置表覆盖全部 18 项、9 个配置节。除总开关本身外，**其余选项仅在总开关开启时影响 AE2**，
+上方配置表中的原版 AE2 行为选项，除总开关本身外，**仅在总开关开启时生效**，
 即使缓存或界面选项的默认值为 `true`。配置名称、说明、分组和枚举均有中英文翻译；
 开启时也会适配 Configured 2.6.3。生成的 TOML 注释提供双语说明、数值范围和可选值，
 直接编辑配置文件时请使用表中的原始枚举标识。
@@ -204,3 +219,14 @@ AELIS 的详细阶段和实际进度受 `crafting.enable_progress_display` 控�
 未安装可选附属时，本模组不会输出对应的缺类警告。警告和错误使用单行摘要，
 同类重复故障每分钟最多记录一次。所有机器共用每分钟
 最多 8 条警告、4 条错误的独立滚动限额。
+
+### 增强 ME 设备
+
+粉色增强设备不依赖 AELIS，不改变原版设备。修改服务端（单人存档则为本地实例）的 `config/appliedenhancements-common.toml` 后重启：
+
+- `[enhanced_me]` 下 `interface_slot_limit`：增强 ME 接口的单槽容量和补货目标的上限。
+- `import_bus_transfer_limit`：增强输入总线每次工作最多搬运的总量。
+- `export_bus_transfer_limit`：增强输出总线每次工作最多搬运的总量。
+
+三个值均可设为 `1` 至 `9223372036854775807`，默认都是 `9223372036854775807`。使用原生单位（物品个数、流体毫桶等）。实际搬运受来源、目的地容量和 AE2 网络状态限制；支持 long 的 AE2 相邻库存能在一次操作中搬运 long 数量。普通 NeoForge 物品／流体能力仍用 `int`，普通箱子的堆叠和槽位容量不会改变。
+调低接口上限不会删除已有库存。超过新上限的槽位仍可取出物品，降到上限以下后才能继续存入。

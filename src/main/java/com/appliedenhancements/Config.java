@@ -34,6 +34,11 @@ public final class Config {
     // Storage
     public static final ModConfigSpec.BooleanValue ENABLE_INFINITE_STORAGE_LIMIT_BYPASS;
 
+    // Standalone enhanced ME devices (independent of AELIS).
+    public static final ModConfigSpec.LongValue ENHANCED_INTERFACE_SLOT_LIMIT;
+    public static final ModConfigSpec.LongValue ENHANCED_IMPORT_BUS_TRANSFER_LIMIT;
+    public static final ModConfigSpec.LongValue ENHANCED_EXPORT_BUS_TRANSFER_LIMIT;
+
     static {
         var builder = new ModConfigSpec.Builder();
 
@@ -80,10 +85,10 @@ public final class Config {
 
         ENABLE_AUTOMATIC_AELIS_PLANNER = builder
                 .comment(
-                        "Master switch for all Applied Enhancements integration with AE2 and addons, including API requests.",
+                        "Master switch for patches to native AE2 and addons, including API requests. Standalone enhanced devices are independent.",
                         "Restart the game/server after changing it. Use the same mode on clients and server.",
                         "Finish or cancel AELIS jobs before disabling; AE2 cannot interpret saved AELIS cycle state on its own.",
-                        "AE2 及其附属的增强总开关，包含显式 API 请求。关闭时不注入本模组的 Mixin。",
+                        "原生 AE2 及其附属的增强总开关，包含显式 API 请求。独立的增强 ME 设备不受此开关影响。",
                         "修改后需要重启；客户端和服务器须使用相同模式。关闭前请完成或取消 AELIS 订单。",
                         "Default / 默认值: false")
                 .translation("appliedenhancements.config.enable_automatic_aelis_planner")
@@ -291,6 +296,22 @@ public final class Config {
                 .define("enable_listing_limit_bypass", false);
 
         builder.pop();
+        builder.pop();
+
+        builder.comment("Standalone enhanced ME devices", "独立增强 ME 设备")
+                .translation("appliedenhancements.config.section.enhanced_me").push("enhanced_me");
+        ENHANCED_INTERFACE_SLOT_LIMIT = builder
+                .comment("Capacity of each enhanced ME interface slot in native units.", "增强 ME 接口每个槽位的容量，使用原生单位。")
+                .translation("appliedenhancements.config.enhanced_interface_slot_limit")
+                .defineInRange("interface_slot_limit", Long.MAX_VALUE, 1L, Long.MAX_VALUE);
+        ENHANCED_IMPORT_BUS_TRANSFER_LIMIT = builder
+                .comment("Total units an enhanced import bus can move in one operation.", "增强输入总线单次操作最多搬运的总量。")
+                .translation("appliedenhancements.config.enhanced_import_bus_transfer_limit")
+                .defineInRange("import_bus_transfer_limit", Long.MAX_VALUE, 1L, Long.MAX_VALUE);
+        ENHANCED_EXPORT_BUS_TRANSFER_LIMIT = builder
+                .comment("Total units an enhanced export bus can move in one operation.", "增强输出总线单次操作最多搬运的总量。")
+                .translation("appliedenhancements.config.enhanced_export_bus_transfer_limit")
+                .defineInRange("export_bus_transfer_limit", Long.MAX_VALUE, 1L, Long.MAX_VALUE);
         builder.pop();
 
         SPEC = builder.build();

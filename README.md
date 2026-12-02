@@ -10,7 +10,7 @@ Applied Enhancements **1.1.9** enhances AE2 crafting, storage access and pattern
 terminals for Minecraft 1.21.1 / NeoForge. It provides exact planning, cycle-aware
 CPU execution, shared batch extraction/ownership transactions and terminal tools.
 
-**AE2 stays native by default.** The features below all require the startup
+**AE2 stays native by default.** The AE2 patches in the table require the startup
 master switch `crafting.aelis.enable_automatic_planner = true`, including cache
 optimizations, terminal tools and integrations called explicitly by an addon.
 
@@ -34,6 +34,8 @@ Place it, right-click its base, and save the X, Y and Z edge lengths (16–80 bl
 After saving, use flint and steel or send a new redstone pulse to light the four-second fuse.
 The blast clears breakable blocks in a centered cuboid within loaded chunks, build height and the world border.
 It does not damage entities or drop blocks or container contents.
+
+The standalone **Enhanced ME Interface**, **Enhanced ME Import Bus**, and **Enhanced ME Export Bus** are in the AE2 creative tab and don't require AELIS. Each has its own limit in [`[enhanced_me]`](CONFIGURATION.md#enhanced-me-devices), defaulting to `9223372036854775807`.
 
 ## Requirements and installation
 

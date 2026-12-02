@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 
 import com.appliedenhancements.config.ConfigFileMigration;
 import com.appliedenhancements.config.PlannerIntegration;
+import com.appliedenhancements.devices.EnhancedDevices;
 import com.appliedenhancements.tnt.GiantTnt;
 import com.github.appliedenhancements.network.CraftingCalculationProgressPayload;
 import com.github.appliedenhancements.network.CraftingCalculationPathPayload;
@@ -40,6 +41,7 @@ public class AppliedEnhancements {
 
     public AppliedEnhancements(IEventBus modEventBus, ModContainer modContainer) {
         GiantTnt.register(modEventBus);
+        EnhancedDevices.register(modEventBus);
 
         if (PlannerIntegration.enabled()) {
             modEventBus.addListener(this::commonSetup);

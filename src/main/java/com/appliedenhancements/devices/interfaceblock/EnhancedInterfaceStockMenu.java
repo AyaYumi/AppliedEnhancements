@@ -1,0 +1,101 @@
+package com.appliedenhancements.devices.interfaceblock;
+
+import org.jetbrains.annotations.Nullable;
+
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.inventory.Slot;
+
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.GenericStack;
+import appeng.menu.AEBaseMenu;
+import appeng.menu.ISubMenu;
+import appeng.menu.MenuOpener;
+import appeng.menu.SlotSemantics;
+import appeng.menu.guisync.GuiSync;
+import appeng.menu.implementations.MenuTypeBuilder;
+import appeng.menu.locator.MenuHostLocator;
+import appeng.menu.slot.InaccessibleSlot;
+import appeng.util.inv.AppEngInternalInventory;
+
+import com.appliedenhancements.AppliedEnhancements;
+
+public final class EnhancedInterfaceStockMenu extends AEBaseMenu implements ISubMenu {
+    public static final MenuType<EnhancedInterfaceStockMenu> TYPE = MenuTypeBuilder
+            .create(EnhancedInterfaceStockMenu::new, EnhancedInterfaceBlockEntity.class)
+            .buildUnregistered(AppliedEnhancements.id("enhanced_interface_stock_amount"));
+
+    private static final String SET_AMOUNT = "setStockAmount";
+    private final EnhancedInterfaceBlockEntity host;
+    private final Slot stockIcon;
+    private int configSlot;
+    private @Nullable AEKey expectedKey;
+
+    @GuiSync(1)
+    private long initialAmount = -1;
+    @GuiSync(2)
+    private long maximumAmount = -1;
+
+    private EnhancedInterfaceStockMenu(MenuType<EnhancedInterfaceStockMenu> type, int id, Inventory inventory,
+            EnhancedInterfaceBlockEntity host) {
+        super(type, id, inventory, host);
+        this.host = host;
+        this.stockIcon = addSlot(new InaccessibleSlot(new AppEngInternalInventory(1), 0), SlotSemantics.MACHINE_OUTPUT);
+        registerClientAction(SET_AMOUNT, String.class, this::confirm);
+    }
+
+    static void open(ServerPlayer player, MenuHostLocator locator, int slot, GenericStack request) {
+        if (MenuOpener.open(TYPE, player, locator) && player.containerMenu instanceof EnhancedInterfaceStockMenu menu) {
+            menu.configSlot = slot;
+            menu.expectedKey = request.what();
+            menu.initialAmount = request.amount();
+            menu.stockIcon.set(request.what().wrapForDisplayOrFilter());
+            menu.broadcastChanges();
+        }
+    }
+
+    @Override
+    public EnhancedInterfaceBlockEntity getHost() {
+        return host;
+    }
+
+    @Override
+    public void broadcastChanges() {
+        if (isServerSide()) {
+            maximumAmount = LongInterfaceInventory.slotLimit();
+        }
+        super.broadcastChanges();
+    }
+
+    public long getInitialAmount() {
+        return initialAmount;
+    }
+
+    public long getMaximumAmount() {
+        return maximumAmount;
+    }
+
+    public void confirm(String text) {
+        if (isClientSide()) {
+            sendClientAction(SET_AMOUNT, text);
+            return;
+        }
+        var config = host.getConfig();
+        if (expectedKey == null || !expectedKey.equals(config.getKey(configSlot))) {
+            host.returnToMainMenu(getPlayer(), this);
+            return;
+        }
+        long amount;
+        try {
+            amount = Long.parseLong(text);
+        } catch (NumberFormatException ignored) {
+            return;
+        }
+        if (amount < 0 || amount > LongInterfaceInventory.slotLimit()) {
+            return;
+        }
+        config.setStack(configSlot, amount == 0 ? null : new GenericStack(expectedKey, amount));
+        host.returnToMainMenu(getPlayer(), this);
+    }
+}

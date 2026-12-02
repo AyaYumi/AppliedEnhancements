@@ -1,0 +1,7 @@
+{
+  "parent": "ae2:item/export_bus",
+  "textures": {
+    "front": "appliedenhancements:part/enhanced_export_bus",
+    "sides": "appliedenhancements:part/enhanced_export_bus_sides"
+  }
+}
