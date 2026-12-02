@@ -13,13 +13,15 @@ final class NeoEcoParallelBatch {
     private static final String API = "cn.dancingsnow.neoecoae.api.me.provider.ECOParallelCraftingProvider";
     private static final NeoEcoParallelBatch INSTANCE = load();
     private final MethodHandle find;
+    private final MethodHandle blocking;
     private final MethodHandle available;
     private final MethodHandle push;
 
-    private NeoEcoParallelBatch(Class<?> provider, Class<?> registry) throws ReflectiveOperationException {
+    private NeoEcoParallelBatch(Class<?> provider, Class<?> registry, Class<?> blockingApi) throws ReflectiveOperationException {
         var lookup = MethodHandles.publicLookup();
         find = lookup.findStatic(registry, "find", MethodType.methodType(provider, Object.class))
                 .asType(MethodType.methodType(Object.class, Object.class));
+        blocking = lookup.findStatic(blockingApi, "isEnabled", MethodType.methodType(boolean.class, ICraftingProvider.class));
         available = lookup.findVirtual(provider, "eco$getAvailableParallelSlots", MethodType.methodType(int.class))
                 .asType(MethodType.methodType(int.class, Object.class));
         push = lookup.findVirtual(provider, "eco$pushPatternBatch", MethodType.methodType(boolean.class,
@@ -35,6 +37,16 @@ final class NeoEcoParallelBatch {
             return find.invokeExact((Object) provider);
         } catch (Throwable failure) {
             throw unchecked(failure);
+        }
+    }
+
+    boolean isBlocking(ICraftingProvider provider) {
+        try {
+            return (boolean) blocking.invokeExact(provider);
+        } catch (Throwable failure) {
+            if (failure instanceof Error error && !(error instanceof LinkageError)) throw error;
+            AelisPlanningLog.warning("neoeco_parallel_blocking", "Could not read provider blocking mode; deferring to host", failure);
+            return true;
         }
     }
 
@@ -60,12 +72,22 @@ final class NeoEcoParallelBatch {
     }
 
     private static NeoEcoParallelBatch load() {
+        var loader = NeoEcoParallelBatch.class.getClassLoader();
         try {
-            var loader = NeoEcoParallelBatch.class.getClassLoader();
-            return new NeoEcoParallelBatch(Class.forName(API, false, loader), Class.forName(API + "s", false, loader));
-        } catch (ClassNotFoundException absent) {
-            return null;
-        } catch (ReflectiveOperationException | LinkageError incompatible) {
+            Class<?> provider;
+            try {
+                provider = Class.forName(API, false, loader);
+            } catch (ClassNotFoundException absent) {
+                return null;
+            }
+            Class<?> blockingApi;
+            try {
+                blockingApi = Class.forName("cn.dancingsnow.neoecoae.integration.ae2.ECOExternalProviderBlocking", false, loader);
+            } catch (ClassNotFoundException pre213) {
+                blockingApi = Class.forName("cn.dancingsnow.neoecoae.compat.ae2.ECOExternalProviderBlocking", false, loader);
+            }
+            return new NeoEcoParallelBatch(provider, Class.forName(API + "s", false, loader), blockingApi);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError incompatible) {
             AelisPlanningLog.warning("neoeco_parallel_api", "NeoECOAE parallel provider API is incompatible", incompatible);
             return null;
         }

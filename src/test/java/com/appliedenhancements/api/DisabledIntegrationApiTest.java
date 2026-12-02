@@ -131,7 +131,9 @@ class DisabledIntegrationApiTest {
         var stock = new ListCraftingInventory(ignored -> fail("changed inventory"));
         assertSame(stock, AelisCycleExecutionApi.guardInputs(runtime, KEY, stock));
         assertEquals(0, AelisCycleExecutionApi.dispatchedCrafts(runtime, KEY, new KeyCounter[0]));
-        try (var scope = AelisCycleDispatchScope.open(() -> fail("queried runtime supplier"))) {
+        var job = new Object();
+        try (var scope = AelisCycleDispatchScope.open(() -> fail("queried runtime supplier"), job, stock)) {
+            assertFalse(AelisCycleDispatchScope.usesStandardWorkLoop(job, stock));
             for (var batch : List.of(AelisBatchExecutionContext.acquire(runtime, KEY, stock),
                     AelisBatchExecutionContext.acquire(KEY, stock))) {
                 assertSame(stock, batch.inventory());

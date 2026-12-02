@@ -6,7 +6,6 @@ import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEKeyType;
 import appeng.crafting.inv.ListCraftingInventory;
 import appeng.me.service.CraftingService;
-import com.appliedenhancements.api.AelisCpuBatchExecutor;
 import com.appliedenhancements.api.AelisCycleRuntimeController;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -14,6 +13,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 import net.minecraft.world.level.Level;
+import org.jetbrains.annotations.Nullable;
 
 /** AdvancedAE owns the task map, return observer and tick budget; AELIS owns the batch transaction. */
 public final class AdvancedAeBatchDispatch {
@@ -23,67 +23,75 @@ public final class AdvancedAeBatchDispatch {
         void appliedenhancements$recordBatchOrderOutputs(IPatternDetails pattern, long crafts);
     }
 
+    // The bypass guard still needs the live job identity when another ledger field is incompatible.
+    private static final ClassValue<Field> JOB = new ClassValue<>() {
+        @Override protected Field computeValue(Class<?> type) {
+            try {
+                return Access.field(type, "job");
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError incompatible) {
+                AelisPlanningLog.warning("quantum_job_api", "Could not bind AdvancedAE job identity", incompatible);
+                return null;
+            }
+        }
+    };
+
+    public static @Nullable Object currentJob(Object logic) {
+        var field = JOB.get(logic.getClass());
+        return field == null ? null : Access.get(field, logic);
+    }
+
     private static final ClassValue<Access> ACCESS = new ClassValue<>() {
         @Override protected Access computeValue(Class<?> type) {
             try {
                 return new Access(type);
-            } catch (ReflectiveOperationException | LinkageError incompatible) {
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError incompatible) {
                 AelisPlanningLog.warning("quantum_batch_api", "AdvancedAE batch ledgers are incompatible", incompatible);
                 return null;
             }
         }
     };
 
-    /** One accepted batch per pass. A negative result suppresses fallback after a dispatch fault. */
-    public static int execute(Object logic, AelisCycleRuntimeController runtime, UUID jobId,
+    /** Returns one consumed push slot, zero to try the host path, or a negative result on a fault. */
+    public static int execute(Object logic, @Nullable Object job, @Nullable AelisCycleRuntimeController runtime, UUID jobId,
             ListCraftingInventory stock, int budget, CraftingService service, IEnergyService energy,
             Level level, Consumer<AEKey> changed, Runnable suspend) {
-        if (budget < 2) return 0;
-        var eco = NeoEcoParallelBatch.api();
-        if (eco == null) return 0;
+        if (budget <= 0 || job == null || !AelisJobBatchDispatch.available()) return 0;
         var access = ACCESS.get(logic.getClass());
         if (access == null) return 0;
-        Object job = access.get(access.job, logic);
-        if (job == null) return 0;
-        Object cpu = access.get(access.cpu, logic);
-        var waiting = ((ListCraftingInventory) access.get(access.waiting, job)).list;
-        @SuppressWarnings("unchecked")
-        var tasks = (Map<IPatternDetails, ?>) access.get(access.tasks, job);
+        Object cpu = Access.get(access.cpu, logic);
         try {
+            var waiting = ((ListCraftingInventory) Access.get(access.waiting, job)).list;
+            @SuppressWarnings("unchecked")
+            var tasks = (Map<IPatternDetails, ?>) Access.get(access.tasks, job);
             for (var task : tasks.entrySet()) {
                 var progress = task.getValue();
-                long maximum = Math.min(budget, access.count(progress));
                 var pattern = task.getKey();
-                if (maximum < 2 || !runtime.canDispatch(pattern.getDefinition(), java.util.Set.of())) continue;
-                for (var provider : service.getProviders(pattern)) {
-                    var parallel = eco.find(provider);
-                    if (parallel == null) continue;
-                    long limit = Math.min(maximum, eco.available(parallel));
-                    if (limit < 2) continue;
-                    long crafts = AelisCpuBatchExecutor.tryDispatch(runtime, pattern, stock, waiting, level,
-                            limit, energy, (details, inputs, count, own) -> eco.push(parallel, details, inputs, count, jobId, own),
-                            (accepted, outputs, remainders) -> {
-                                long left = access.debit(progress, accepted);
-                                if (left == 0) tasks.remove(pattern, progress);
-                                var tracker = access.get(access.tracker, job);
-                                for (var entry : remainders) {
-                                    access.invoke(access.addMax, tracker, entry.getLongValue(), entry.getKey().getType());
-                                }
-                                access.invoke(access.markDirty, cpu);
-                                for (var entry : outputs) changed.accept(entry.getKey());
-                                for (var entry : remainders) {
-                                    if (outputs.get(entry.getKey()) == 0) changed.accept(entry.getKey());
-                                }
-                            });
-                    if (crafts > 0) {
+                long remaining = access.count(progress);
+                if (remaining < 2 || runtime != null && !runtime.canDispatch(pattern.getDefinition(), java.util.Set.of())) continue;
+                long crafts = AelisJobBatchDispatch.tryPattern(runtime, pattern, stock, waiting, remaining,
+                        service.getProviders(pattern), jobId, energy, level, (accepted, outputs, remainders) -> {
+                            if (access.debit(progress, accepted) == 0) tasks.remove(pattern, progress);
+                            var tracker = Access.get(access.tracker, job);
+                            for (var entry : remainders) {
+                                access.invoke(access.addMax, tracker, entry.getLongValue(), entry.getKey().getType());
+                            }
+                            access.invoke(access.markDirty, cpu);
+                            for (var entry : outputs) changed.accept(entry.getKey());
+                            for (var entry : remainders) {
+                                if (outputs.get(entry.getKey()) == 0) changed.accept(entry.getKey());
+                            }
+                        });
+                if (crafts > 0) {
+                    if (currentJob(logic) == job) {
                         ((OrderCompletion) logic).appliedenhancements$recordBatchOrderOutputs(pattern, crafts);
-                        return (int) crafts;
                     }
+                    return 1;
                 }
+                if (currentJob(logic) != job) return 0;
             }
             return 0;
         } catch (RuntimeException | LinkageError failure) {
-            if (access.get(access.job, logic) == job) suspend.run();
+            if (currentJob(logic) == job) suspend.run();
             access.invoke(access.markDirty, cpu);
             AelisPlanningLog.error("Suspended AdvancedAE AELIS batch dispatch: {}", failure.toString());
             return -1;
@@ -91,13 +99,12 @@ public final class AdvancedAeBatchDispatch {
     }
 
     private static final class Access {
-        final Field job, cpu, tasks, waiting, tracker, value;
+        final Field cpu, tasks, waiting, tracker, value;
         final Method addMax, markDirty;
 
         Access(Class<?> logicType) throws ReflectiveOperationException {
-            job = field(logicType, "job");
             cpu = field(logicType, "cpu");
-            var jobType = job.getType();
+            var jobType = JOB.get(logicType).getType();
             tasks = field(jobType, "tasks");
             waiting = field(jobType, "waitingFor");
             tracker = field(jobType, "timeTracker");
@@ -109,12 +116,19 @@ public final class AdvancedAeBatchDispatch {
         }
 
         private static Field field(Class<?> owner, String name) throws ReflectiveOperationException {
-            var field = owner.getDeclaredField(name);
-            field.setAccessible(true);
-            return field;
+            for (Class<?> type = owner; type != null; type = type.getSuperclass()) {
+                try {
+                    var field = type.getDeclaredField(name);
+                    field.setAccessible(true);
+                    return field;
+                } catch (NoSuchFieldException inherited) {
+                    // The optional logic may inherit the standard scheduler unchanged.
+                }
+            }
+            throw new NoSuchFieldException(owner.getName() + "." + name);
         }
 
-        Object get(Field field, Object owner) {
+        static Object get(Field field, Object owner) {
             try {
                 return field.get(owner);
             } catch (IllegalAccessException inaccessible) {

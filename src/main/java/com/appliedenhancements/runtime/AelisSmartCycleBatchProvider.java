@@ -398,17 +398,21 @@ public final class AelisSmartCycleBatchProvider {
         }
     }
 
+    /** Registry capabilities belong to the published provider, not our optional smart-doubling view. */
+    static ICraftingProvider registeredProvider(ICraftingProvider wrapped) {
+        var handler = batchHandler(wrapped);
+        return handler == null ? wrapped : handler.provider();
+    }
+
     private static boolean supportsImmediateOutputFlush(ICraftingProvider wrapped) {
-        BatchHandler handler = batchHandler(wrapped);
-        ICraftingProvider provider = handler == null ? wrapped : handler.provider();
+        var provider = registeredProvider(wrapped);
         return provider != null
                 && USELESS_MULTIBLOCK_PROVIDER.equals(provider.getClass().getName())
                 && IMMEDIATE_OUTPUT_FLUSH.get(provider.getClass()).isPresent();
     }
 
     private static void flushOutputsAfterCpuAccounting(ICraftingProvider wrapped) {
-        BatchHandler handler = batchHandler(wrapped);
-        ICraftingProvider provider = handler == null ? wrapped : handler.provider();
+        var provider = registeredProvider(wrapped);
         var access = IMMEDIATE_OUTPUT_FLUSH.get(provider.getClass()).orElseThrow(
                 () -> new IllegalStateException(
                         "No immediate output flush is available for " + provider.getClass().getName()));

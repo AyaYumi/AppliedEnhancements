@@ -5,6 +5,8 @@
   "plugin": "com.appliedenhancements.config.PlannerMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "AelisGridOrdersMixin",
+    "AelisManagedCpuClusterMixin",
     "CraftingStatusEntryExactMixin",
     "CraftingStatusExactMixin",
     "Ae2CraftingTreeHelperMixin",

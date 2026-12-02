@@ -2,6 +2,7 @@ package com.appliedenhancements.mixin;
 
 import java.util.ArrayDeque;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.Map;
 
 import org.spongepowered.asm.mixin.Final;
@@ -15,11 +16,14 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalBooleanRef;
+import com.llamalad7.mixinextras.sugar.ref.LocalIntRef;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import com.appliedenhancements.runtime.MolecularBalancedBatchScope;
 import com.appliedenhancements.api.AelisCycleExecutionApi;
@@ -27,8 +31,11 @@ import com.appliedenhancements.api.AelisBatchExecutionContext;
 import com.appliedenhancements.api.AelisCycleRuntimeController;
 import com.appliedenhancements.runtime.AelisCycleDispatchScope;
 import com.appliedenhancements.runtime.AelisCycleRuntimePreparation;
+import com.appliedenhancements.runtime.AelisJobBatchDispatch;
+import com.appliedenhancements.runtime.AelisPlanningLog;
 import com.appliedenhancements.runtime.DataEnergisticsOrderCompletion;
 import com.appliedenhancements.runtime.CraftingAmountProjection;
+import com.appliedenhancements.runtime.NativeAelisBatchDispatch;
 import com.appliedenhancements.runtime.NativeCpuReturnReservation;
 import com.appliedenhancements.runtime.NativeCycleDispatchProgress;
 import com.appliedenhancements.runtime.NativeCycleInputBudget;
@@ -38,6 +45,7 @@ import com.appliedenhancements.runtime.NativeCycleTaskWindow;
 import appeng.api.config.Actionable;
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.IGrid;
+import appeng.api.networking.crafting.ICraftingLink;
 import appeng.api.networking.crafting.ICraftingPlan;
 import appeng.api.networking.crafting.ICraftingProvider;
 import appeng.api.networking.crafting.ICraftingRequester;
@@ -82,6 +90,10 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
     public abstract void cancel();
 
     @Shadow public abstract long insert(AEKey what, long amount, Actionable mode);
+    @Shadow public abstract ICraftingLink getLastLink();
+    @Shadow public abstract boolean isJobSuspended();
+    @Shadow public abstract void setJobSuspended(boolean value);
+    @Shadow private void postChange(AEKey key) { throw new AssertionError(); }
 
     @Shadow
     private void finishJob(boolean success) { throw new AssertionError(); }
@@ -96,6 +108,7 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
 
     @Unique
     private AelisCycleRuntimeController appliedenhancements$cycleRuntime;
+    @Unique private NativeAelisBatchDispatch appliedenhancements$aelisJob;
 
     @Unique private int appliedenhancements$dispatchDepth;
     @Unique private boolean appliedenhancements$insideExecuteCrafting;
@@ -120,6 +133,8 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
             CallbackInfoReturnable<ICraftingSubmitResult> callback) {
         if (callback.getReturnValue() != null
                 && callback.getReturnValue().successful()) {
+            appliedenhancements$aelisJob = job != null && AelisJobBatchDispatch.planned(plan)
+                    ? new NativeAelisBatchDispatch() : null;
             appliedenhancements$cycleRuntime = AelisCycleExecutionApi.getPlan(plan)
                     .map(AelisCycleRuntimeController::withCyclePhase)
                     .orElse(null);
@@ -130,6 +145,7 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
     private int appliedenhancements$withBalancedBatchScope(int maxPatterns,
             CraftingService craftingService, IEnergyService energyService, Level level,
             Operation<Integer> original) {
+        if (appliedenhancements$batchBlocksDispatch()) return 0;
         if (appliedenhancements$cycleRuntime == null) {
             return appliedenhancements$runDispatch(level, original, maxPatterns, craftingService, energyService, level);
         }
@@ -146,6 +162,7 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
 
     @Override
     public int appliedenhancements$dispatchTick(Level level, Operation<Integer> original, Object... arguments) {
+        if (appliedenhancements$batchBlocksDispatch()) return 0;
         var runtime = appliedenhancements$cycleRuntime;
         if (job == null || runtime == null || !runtime.hasActiveSeedProtection()) {
             return original.call(arguments);
@@ -154,9 +171,16 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
     }
 
     @Unique
+    private boolean appliedenhancements$batchBlocksDispatch() {
+        var batch = appliedenhancements$aelisJob;
+        return batch != null && (batch.pushing() || isJobSuspended() && !AelisJobBatchDispatch.externallyOwned(this));
+    }
+
+    @Unique
     private int appliedenhancements$runDispatch(Level level, Operation<Integer> execute, Object... arguments) {
         var scopes = APPLIEDENHANCEMENTS_BATCH_SCOPES.get();
-        try (var cycleScope = AelisCycleDispatchScope.open(() -> appliedenhancements$cycleRuntime);
+        var standardJob = appliedenhancements$aelisJob != null && !AelisJobBatchDispatch.externallyOwned(this) ? job : null;
+        try (var cycleScope = AelisCycleDispatchScope.open(() -> appliedenhancements$cycleRuntime, standardJob, null);
                 var scope = new MolecularBalancedBatchScope()) {
             scopes.push(scope);
             try {
@@ -231,7 +255,7 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
                         pass.release(job == owner ? access.appliedenhancements$getWaitingFor() : null, stock, this::insert);
                     }
                 }
-                if (job != owner || operations != 0 || attempt.used() != 0) return operations;
+                if (job != owner || operations != 0 || attempt.used() != 0 || isJobSuspended()) return operations;
             }
         }
         return 0;
@@ -261,14 +285,19 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
             return false;
         }
         try (dispatch) {
+            var batch = appliedenhancements$aelisJob;
+            boolean nativeJob = batch != null && appliedenhancements$cycleRuntime == null
+                    && !AelisJobBatchDispatch.externallyOwned(this);
             boolean pushed;
-            if (appliedenhancements$cycleRuntime != null && completionJob != null) {
+            if ((appliedenhancements$cycleRuntime != null || nativeJob) && completionJob != null) {
                 var waiting = ((ExecutingCraftingJobCycleAccessor) completionJob).appliedenhancements$getWaitingFor().list;
                 var reserved = NativeCpuReturnReservation.reserve(waiting, expectedOutputs, expectedContainers);
                 if (reserved == null) return false;
+                if (nativeJob) batch.beginPush();
                 try {
                     pushed = original.call(provider, details, inputHolder);
                 } finally {
+                    if (nativeJob) batch.endPush();
                     earlyReturns.set(NativeCpuReturnReservation.release(waiting, reserved));
                 }
             } else {
@@ -306,7 +335,23 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
             Level level,
             KeyCounter expectedOutputs,
             KeyCounter expectedContainerItems,
-            Operation<KeyCounter[]> original) {
+            Operation<KeyCounter[]> original,
+            @Local(argsOnly = true) CraftingService service, @Local(argsOnly = true) IEnergyService energy,
+            @Local(argsOnly = true) int maxPatterns, @Local(ordinal = 1) LocalIntRef pushed,
+            @Local Map.Entry<IPatternDetails, ?> task, @Local(ordinal = 0) Iterator<?> tasks,
+            @Share("aelisBatchStop") LocalBooleanRef stop) {
+        // Run inside AE2's real task loop, not at executeCrafting HEAD: specialized dispatchers
+        // can finish or narrow this pass first. The loop entry may itself be a detached cycle quota.
+        var batch = appliedenhancements$aelisJob;
+        if (batch != null) {
+            int operations = appliedenhancements$tryNativeTask(batch, task, tasks, details, sourceInventory,
+                    maxPatterns > pushed.get(), service, energy, level);
+            if (operations != NativeAelisBatchDispatch.NATIVE_SINGLE) {
+                if (operations > 0) pushed.set(pushed.get() + operations);
+                stop.set(true);
+                return null; // No native single, even after an ambiguous provider exception.
+            }
+        }
         var guarded = AelisCycleExecutionApi.guardInputs(
                 appliedenhancements$cycleRuntime, details.getDefinition(), sourceInventory);
         if (guarded == null) {
@@ -325,6 +370,57 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
             return null;
         }
         return extracted;
+    }
+
+    @Unique
+    private int appliedenhancements$tryNativeTask(NativeAelisBatchDispatch batch, Map.Entry<IPatternDetails, ?> task,
+            Iterator<?> tasks, IPatternDetails details, ICraftingInventory stock, boolean hasBudget,
+            CraftingService service, IEnergyService energy, Level level) {
+        var owner = job;
+        if (owner == null || AelisJobBatchDispatch.externallyOwned(this)) return NativeAelisBatchDispatch.NATIVE_SINGLE;
+        if (!hasBudget || isJobSuspended() || batch.deferredFinish()) return 0;
+        var progress = (ExecutingCraftingTaskProgressAccessor) task.getValue();
+        if (progress.appliedenhancements$getValue() < 2 || task.getKey() != details
+                || !AelisJobBatchDispatch.available() || batch.needsNativeCompletion(details)) {
+            return NativeAelisBatchDispatch.NATIVE_SINGLE;
+        }
+        var link = getLastLink();
+        if (link == null) return NativeAelisBatchDispatch.NATIVE_SINGLE;
+        var access = (ExecutingCraftingJobCycleAccessor) owner;
+        int operations = batch.tryTask(tasks, progress,
+                (remaining, accounting) -> AelisJobBatchDispatch.tryPattern(appliedenhancements$cycleRuntime, details,
+                        stock, access.appliedenhancements$getWaitingFor().list, remaining, service.getProviders(details),
+                        link.getCraftingID(), energy, level, accounting),
+                (crafts, outputs, remainders) -> appliedenhancements$observeBatch(access, outputs, remainders),
+                failure -> {
+                    if (job == owner) setJobSuspended(true);
+                    cluster.markDirty();
+                    AelisPlanningLog.error("Suspended native AELIS batch dispatch", failure);
+                });
+        return operations == NativeAelisBatchDispatch.NATIVE_SINGLE
+                && (job != owner || batch.deferredFinish() || isJobSuspended()) ? 0 : operations;
+    }
+
+    @Unique
+    private void appliedenhancements$observeBatch(ExecutingCraftingJobCycleAccessor job, KeyCounter outputs,
+            KeyCounter remainders) {
+        var tracker = (ElapsedTimeTrackerAccessor) job.appliedenhancements$getTimeTracker();
+        for (var entry : remainders) {
+            tracker.appliedenhancements$addMaxItems(entry.getLongValue(), entry.getKey().getType());
+        }
+        cluster.markDirty();
+        for (var entry : outputs) postChange(entry.getKey());
+        for (var entry : remainders) {
+            if (outputs.get(entry.getKey()) == 0) postChange(entry.getKey());
+        }
+    }
+
+    // Leave through AE2's own return, preserving other integrations' RETURN accounting hooks.
+    @ModifyExpressionValue(method = "executeCrafting", at = @At(value = "INVOKE",
+            target = "Ljava/util/Iterator;hasNext()Z", ordinal = 0))
+    private boolean appliedenhancements$endBatchPass(boolean hasNext,
+            @Share("aelisBatchStop") LocalBooleanRef stop) {
+        return hasNext && !stop.get();
     }
 
     @Unique
@@ -481,6 +577,11 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
             CompoundTag data,
             HolderLookup.Provider registries,
             CallbackInfo callback) {
+        if (job != null && appliedenhancements$aelisJob != null) {
+            appliedenhancements$aelisJob.write(data);
+        } else {
+            data.remove(AelisJobBatchDispatch.JOB_TAG);
+        }
         var runtime = appliedenhancements$cycleRuntime;
         var pass = job == appliedenhancements$windowJob ? appliedenhancements$pass : null;
         if (runtime != null && (pass != null || runtime.hasActiveSeedProtection())) {
@@ -488,6 +589,8 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
             var cycle = AelisCycleExecutionApi.writeRuntime(runtime, registries);
             if (pass != null) pass.writeEarly(cycle, registries);
             data.put(APPLIEDENHANCEMENTS_CYCLE_RUNTIME_TAG, cycle);
+        } else {
+            data.remove(APPLIEDENHANCEMENTS_CYCLE_RUNTIME_TAG);
         }
         if (appliedenhancements$durableStock != null) {
             var combined = new ListCraftingInventory(key -> {});
@@ -504,6 +607,7 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
             CallbackInfo callback) {
         boolean hasRuntime = job != null
                 && data.contains(APPLIEDENHANCEMENTS_CYCLE_RUNTIME_TAG);
+        appliedenhancements$aelisJob = job == null ? null : NativeAelisBatchDispatch.read(data, hasRuntime);
         appliedenhancements$cycleRuntime = hasRuntime
                 ? AelisCycleExecutionApi.readRuntime(
                         data.getCompound(APPLIEDENHANCEMENTS_CYCLE_RUNTIME_TAG),
@@ -532,6 +636,9 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
 
     @WrapMethod(method = "finishJob")
     private void appliedenhancements$awaitCycleReturns(boolean success, Operation<Void> original) {
+        if (success && appliedenhancements$aelisJob != null && (appliedenhancements$cycleRuntime == null
+                || appliedenhancements$cycleRuntime.isCyclePhaseComplete())
+                && appliedenhancements$aelisJob.deferFinishDuringPush()) return;
         if (success && appliedenhancements$cycleRuntime != null
                 && (!appliedenhancements$cycleRuntime.isCyclePhaseComplete()
                         || appliedenhancements$dispatchDepth > 0)) return;
@@ -540,8 +647,11 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
 
     @Unique
     private void appliedenhancements$finishReturnedCycle() {
-        if (appliedenhancements$dispatchDepth == 0 && job != null && appliedenhancements$cycleRuntime != null
-                && appliedenhancements$cycleRuntime.isCyclePhaseComplete()
+        var batch = appliedenhancements$aelisJob;
+        var runtime = appliedenhancements$cycleRuntime;
+        if (appliedenhancements$dispatchDepth != 0 || job == null
+                || batch != null && (batch.pushing() || isJobSuspended())) return;
+        if (runtime == null ? batch != null && batch.deferredFinish() : runtime.isCyclePhaseComplete()
                 && ((ExecutingCraftingJobCycleAccessor) job).appliedenhancements$getRemainingAmount() == 0) {
             finishJob(true);
         }
@@ -550,6 +660,7 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
     @Inject(method = "finishJob", at = @At("TAIL"))
     private void appliedenhancements$clearCycleRuntime(
             boolean success, CallbackInfo callback) {
+        appliedenhancements$aelisJob = null;
         appliedenhancements$cycleRuntime = null;
         appliedenhancements$windowJob = null;
         appliedenhancements$window = null;

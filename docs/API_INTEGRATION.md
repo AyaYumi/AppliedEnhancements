@@ -376,7 +376,7 @@ Always use the returned plan: custom implementations may be wrapped in enabled m
 
 ## 2. Cycle-aware CPU execution
 
-In enabled mode, AE2's native CPU and AdvancedAE quantum CPUs are supported automatically. A custom `ICraftingCPU` that can receive AELIS cycle plans must implement `AelisCycleAwareCpu` and use the public runtime metadata:
+Submit the tagged plan through AE2's crafting service to use managed execution; the physical CPU does not need a second dispatch API. A custom CPU that **bypasses** that service and executes the recipes itself must implement `AelisCycleAwareCpu` and use the runtime metadata:
 
 ```java
 var cyclePlan = AelisCycleExecutionApi.getPlan(plan).orElse(null);
@@ -476,7 +476,9 @@ For each insertion, retain the job's waiting-inventory reference before calling 
 
 Use `AelisCpuBatchExecutor.tryDispatch(...)` to dispatch two or more independent copies of a fixed-input pattern. Pass the job's runtime, CPU stock and live waiting ledger, plus a limit bounded by the task count, CPU budget and provider capacity. The executor reserves only inputs already in stock, checks power and room for all outputs and containers, and registers expected returns before handing the aggregate input slots and craft count to the provider. The delivery callback calls `own.run()` at durable acceptance; the accounting callback debits the same count even if provider cleanup fails after acceptance. A zero result leaves the task uncommitted and permits the existing guarded single-copy path. The CPU still owns return callbacks, final-output retention, persistence, and virtual-output completion.
 
-With AELIS enabled, AdvancedAE quantum CPUs use this executor for protected jobs with a NeoECOAE parallel provider. Ordinary jobs keep their existing dispatch path. The executor does not cross an AELIS step, reuse in-flight products in the same batch, or change NeoECOAE's own planner or CPU scheduling.
+Standard `ICraftingService.submitJob` uses the plan's AELIS origin, including successful direct planner API results. Native CPU logic dispatches against its own ledger. For other schedulers a request for one unique emitted key reserves the selected CPU and the original byte capacity; a managed worker owns the real ingredients, tasks, requester link and waiting outputs. The reservation has no recipe inputs or patterns. A host must support normal requester jobs and advertise its active job. Unavailable capacity is a submission failure, not permission to run without a CPU. Orders requiring exact execution beyond the native long ledger stay with the exact executor.
+
+With a NeoECOAE parallel provider, one accepted push can perform multiple fixed-input crafts, even on a CPU with one operation available. The worker cannot cross a protected step or spend in-flight products. Without a safe batch it uses guarded single dispatch. Plans produced by a different planner are unchanged.
 
 For providers with a different material contract, the lower-level transaction is available:
 

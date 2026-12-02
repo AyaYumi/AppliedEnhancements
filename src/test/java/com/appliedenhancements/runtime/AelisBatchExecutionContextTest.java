@@ -174,4 +174,26 @@ class AelisBatchExecutionContextTest {
         }
         assertFalse(AelisBatchExecutionContext.acquire(pattern, stock).hasCycleProtection());
     }
+
+    @Test void onlyTheCurrentTaggedJobDisplacesEcosGenericFastPath() {
+        var target = new Object();
+        var other = new Object();
+        var stock = new ListCraftingInventory(ignored -> {});
+        var otherStock = new ListCraftingInventory(ignored -> {});
+        assertFalse(AelisCycleDispatchScope.usesStandardWorkLoop(target, stock));
+        try (var nativePass = AelisCycleDispatchScope.open(() -> null, target, stock)) {
+            assertTrue(AelisCycleDispatchScope.usesStandardWorkLoop(target, stock), "acyclic tagged job");
+            assertFalse(AelisCycleDispatchScope.usesStandardWorkLoop(other, stock), "same CPU, different job");
+            try (var exactPass = AelisCycleDispatchScope.open(runtime(true))) {
+                assertFalse(AelisCycleDispatchScope.usesStandardWorkLoop(target, stock), "runtime alone is not ownership");
+            }
+            try (var legacyQuantum = AelisCycleDispatchScope.open(() -> null, null, otherStock)) {
+                assertFalse(AelisCycleDispatchScope.usesStandardWorkLoop(target, stock));
+                assertFalse(AelisCycleDispatchScope.usesStandardWorkLoop(null, otherStock));
+                assertTrue(AelisCycleDispatchScope.usesStandardWorkLoop(other, otherStock));
+            }
+            assertTrue(AelisCycleDispatchScope.usesStandardWorkLoop(target, stock));
+        }
+        assertFalse(AelisCycleDispatchScope.usesStandardWorkLoop(target, stock));
+    }
 }

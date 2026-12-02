@@ -11,17 +11,18 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** NeoECOAE 21.3's job-based AdvancedAE fast path must not bypass guarded dispatch. */
+/** Job-only fast path in NeoECOAE 21.3, shared by native and AdvancedAE CPU logic. */
 @Pseudo
 @Mixin(targets = "cn.dancingsnow.neoecoae.grid.crafting.execution.external.ECOExternalCpuFastPath", remap = false)
 public abstract class EcoExternalCpuDispatchMixin {
-    @Inject(method = "execute(Ljava/lang/Object;Lappeng/crafting/inv/ListCraftingInventory;ILappeng/me/service/CraftingService;Lappeng/api/networking/energy/IEnergyService;Lnet/minecraft/world/level/Level;)I", at = @At("HEAD"), cancellable = true)
-    private void appliedenhancements$deferOrderedDispatch(Object job, ListCraftingInventory inventory,
+    @Inject(method = "execute(Ljava/lang/Object;Lappeng/crafting/inv/ListCraftingInventory;ILappeng/me/service/CraftingService;Lappeng/api/networking/energy/IEnergyService;Lnet/minecraft/world/level/Level;)I",
+            at = @At(value = "INVOKE", shift = At.Shift.AFTER,
+                    target = "Lcn/dancingsnow/neoecoae/grid/crafting/execution/dispatch/ECOCraftingEnergyTransaction;returnIdleCredit(Lappeng/api/networking/energy/IEnergyService;)V"),
+            cancellable = true)
+    private void appliedenhancements$deferStandardJob(Object job, ListCraftingInventory inventory,
             int maxPatterns, CraftingService crafting, IEnergyService energy, Level level,
             CallbackInfoReturnable<Integer> callback) {
-        var runtime = AelisCycleDispatchScope.currentRuntime();
-        if (runtime != null && runtime.hasActiveSeedProtection() && job != null
-                && job.getClass().getName().equals("net.pedroksl.advanced_ae.common.logic.ExecutingCraftingJob")) {
+        if (AelisCycleDispatchScope.usesStandardWorkLoop(job, inventory)) {
             callback.setReturnValue(0);
         }
     }

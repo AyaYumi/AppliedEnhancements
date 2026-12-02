@@ -345,7 +345,7 @@ replacement = AelisCycleExecutionApi.copyMetadata(plan, replacement);
 
 ## 2. 循环感知 CPU 执行
 
-总开关开启时，AE2 原生 CPU 和 AdvancedAE 量子 CPU 已自动支持。需要接收 AELIS 循环计划的自定义 `ICraftingCPU` 必须实现 `AelisCycleAwareCpu`，并读取公共运行时元数据：
+把带有 AELIS 来源的计划提交给 AE2 合成服务即可使用托管执行，物理 CPU 无需再调用派发 API。只有**绕过该服务**、自行执行配方的自定义 CPU，才需要实现 `AelisCycleAwareCpu` 并读取运行时元数据：
 
 ```java
 var cyclePlan = AelisCycleExecutionApi.getPlan(plan).orElse(null);
@@ -445,7 +445,9 @@ if (jobTag.contains("cycleRuntime")) {
 
 固定输入样板可通过 `AelisCpuBatchExecutor.tryDispatch(...)` 一次派发两份或更多相互独立的配方。传入订单控制器、CPU 库存、实际待返还账本及次数上限（取剩余任务、CPU 预算和提供器容量的最小值）。执行器只从当前库存扣料，检查能量和产物、容器的账本余量，并在向提供器传递聚合输入槽与执行次数之前登记待回料。提供器持久接收后立即调用 `own.run()`；即使接收后的清理失败，记账回调仍扣减已接受次数。返回 `0` 表示没有提交任务，可走原有的受保护单次派发。回料通知、最终产物暂存、持久化及虚拟产物结算仍由 CPU 负责。
 
-启用 AELIS 时，AdvancedAE 量子 CPU 会对有 NeoECOAE 并行提供器的受保护订单使用此执行器。普通订单沿用原派发路径。执行器不跨循环步骤、不把在途产物算作当批输入，也不改变 NeoECOAE 自身的规划器或 CPU 调度。
+标准 `ICraftingService.submitJob` 按订单的 AELIS 来源分派，也识别通过规划 API 成功生成的订单。原生 CPU 直接使用自己的账本；对独立调度器，通过等待一个唯一发射物的订单占用所选 CPU 和原订单所需字节数。这笔占位订单没有配方和原料，实际原料、任务、请求方链接和待回料只由托管执行器持有。物理 CPU 必须能接受标准请求方订单并公布活动任务；没有可用容量不会绕过 CPU 开工。超出原生 long 账本能力的订单仍交给精确执行器。
+
+遇到 NeoECOAE 并行提供器时，即使 CPU 只剩一次操作额度，一次接单也可以执行多份固定输入配方。不跨受保护步骤，不预支在途产物；无法证明多份安全时走受保护的单份派发。其他规划器生成的订单不变。
 
 使用不同物料交付协议的提供器可以接入底层事务：
 

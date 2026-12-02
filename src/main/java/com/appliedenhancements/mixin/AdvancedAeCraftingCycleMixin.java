@@ -19,6 +19,7 @@ import com.appliedenhancements.api.AelisCycleExecutionApi;
 import com.appliedenhancements.api.AelisBatchExecutionContext;
 import com.appliedenhancements.api.AelisCycleRuntimeController;
 import com.appliedenhancements.runtime.AelisCycleDispatchScope;
+import com.appliedenhancements.runtime.AelisJobBatchDispatch;
 import com.appliedenhancements.runtime.AdvancedAeCycleRecovery;
 import com.appliedenhancements.runtime.QuantumCycleDispatch;
 import com.appliedenhancements.runtime.AdvancedAeBatchDispatch;
@@ -48,19 +49,33 @@ public abstract class AdvancedAeCraftingCycleMixin implements QuantumCycleDispat
     @Shadow public abstract boolean hasJob();
     @Shadow public abstract long getWaitingFor(AEKey key);
     @Shadow public abstract ICraftingLink getLastLink();
+    @Shadow public abstract boolean isJobSuspended();
+    @Shadow public abstract int executeCrafting(int maxPatterns, CraftingService service, IEnergyService energy, Level level);
     @Shadow public abstract void setJobSuspended(boolean suspended);
     @Shadow private void postChange(AEKey key) { throw new AssertionError(); }
     @Shadow public abstract void cancel();
     @Shadow private void finishJob(boolean success) { throw new AssertionError(); }
 
     @Unique private AelisCycleRuntimeController appliedenhancements$cycleRuntime;
+    @Unique private boolean appliedenhancements$aelisJob;
+    @Unique private ICraftingLink appliedenhancements$batchLink;
+    @Unique private boolean appliedenhancements$finishAfterBatch;
+    @Unique private boolean appliedenhancements$callingTickHost;
     @Unique private int appliedenhancements$dispatchDepth;
     @Unique private boolean appliedenhancements$retainingCycleOutput;
+    @Unique private static final String APPLIEDENHANCEMENTS_FINISH_TAG = "appliedenhancementsBatchFinalReturned";
     @Unique private static final String APPLIEDENHANCEMENTS_CYCLE_TAG = "appliedenhancementsCycleRuntime";
 
     @Override
     public boolean appliedenhancements$requiresOrderedDispatch() {
-        return appliedenhancements$cycleRuntime != null && appliedenhancements$cycleRuntime.hasActiveSeedProtection();
+        return appliedenhancements$cycleRuntime != null && appliedenhancements$cycleRuntime.hasActiveSeedProtection()
+                && !AelisJobBatchDispatch.externallyOwned(this);
+    }
+
+    @Unique
+    private AelisCycleRuntimeController appliedenhancements$localRuntime() {
+        return appliedenhancements$cycleRuntime != null && !AelisJobBatchDispatch.externallyOwned(this)
+                ? appliedenhancements$cycleRuntime : null;
     }
 
     @ModifyVariable(method = "trySubmitJob", at = @At("HEAD"), argsOnly = true)
@@ -72,7 +87,9 @@ public abstract class AdvancedAeCraftingCycleMixin implements QuantumCycleDispat
     private void appliedenhancements$startCycle(IGrid grid, ICraftingPlan plan,
             IActionSource source, ICraftingRequester requester,
             CallbackInfoReturnable<ICraftingSubmitResult> callback) {
-        if (callback.getReturnValue() != null && callback.getReturnValue().successful()) {
+        if (callback.getReturnValue() != null && callback.getReturnValue().successful() && hasJob()) {
+            appliedenhancements$aelisJob = AelisJobBatchDispatch.planned(plan);
+            appliedenhancements$finishAfterBatch = false;
             appliedenhancements$cycleRuntime = AelisCycleExecutionApi.getPlan(plan)
                     .map(AelisCycleRuntimeController::withCyclePhase).orElse(null);
         }
@@ -83,29 +100,93 @@ public abstract class AdvancedAeCraftingCycleMixin implements QuantumCycleDispat
     private KeyCounter[] appliedenhancements$guardInputs(IPatternDetails pattern,
             ICraftingInventory inventory, Level level, KeyCounter outputs,
             KeyCounter remainders, Operation<KeyCounter[]> original) {
-        var guarded = AelisCycleExecutionApi.guardInputs(appliedenhancements$cycleRuntime, pattern.getDefinition(), inventory);
+        var guarded = AelisCycleExecutionApi.guardInputs(AelisCycleDispatchScope.currentRuntime(), pattern.getDefinition(), inventory);
         return guarded == null ? null : original.call(pattern, guarded, level, outputs, remainders);
+    }
+
+    @Unique
+    private boolean appliedenhancements$standardAelisPass() {
+        return appliedenhancements$aelisJob && (AelisJobBatchDispatch.available()
+                || appliedenhancements$cycleRuntime != null && appliedenhancements$cycleRuntime.hasActiveSeedProtection()
+                || appliedenhancements$finishAfterBatch)
+                && !AelisJobBatchDispatch.externallyOwned(this);
+    }
+
+    @Override
+    public int appliedenhancements$dispatchTick(int maxPatterns, CraftingService service, IEnergyService energy,
+            Level level, Operation<Integer> original) {
+        if (appliedenhancements$dispatchDepth != 0) return 0;
+        if (!appliedenhancements$standardAelisPass()) return original.call(this, maxPatterns, service, energy, level);
+        return appliedenhancements$runPass(maxPatterns, service, energy, level, original, true, true);
     }
 
     @WrapMethod(method = "executeCrafting")
     private int appliedenhancements$withCycleScope(int maxPatterns, CraftingService craftingService,
             IEnergyService energyService, Level level, Operation<Integer> original) {
-        if (appliedenhancements$dispatchDepth != 0) return 0;
-        try (var scope = AelisCycleDispatchScope.open(() -> appliedenhancements$cycleRuntime)) {
-            int executed;
+        if (appliedenhancements$dispatchDepth != 0) {
+            // A tick accelerator declined: continue the host body once, without trying the batch again.
+            if (!appliedenhancements$callingTickHost) return 0;
+            appliedenhancements$callingTickHost = false;
+            try {
+                return original.call(maxPatterns, craftingService, energyService, level);
+            } finally {
+                appliedenhancements$callingTickHost = true;
+            }
+        }
+        return appliedenhancements$runPass(maxPatterns, craftingService, energyService, level, original,
+                false, appliedenhancements$standardAelisPass());
+    }
+
+    @Unique
+    private int appliedenhancements$runPass(int maxPatterns, CraftingService craftingService,
+            IEnergyService energyService, Level level, Operation<Integer> original, boolean tick, boolean managed) {
+        var link = managed ? getLastLink() : null;
+        if (managed) {
+            if (maxPatterns <= 0 || link == null || link.isCanceled() || isJobSuspended()) return 0;
+            if (appliedenhancements$finishAfterBatch) {
+                appliedenhancements$finishReturnedJob();
+                return 0;
+            }
+        }
+        var standardJob = managed ? AdvancedAeBatchDispatch.currentJob(this) : null;
+        var stock = managed ? getInventory() : null;
+        try (var scope = AelisCycleDispatchScope.open(() -> managed ? appliedenhancements$cycleRuntime : null, standardJob, stock)) {
+            int executed = 0;
             appliedenhancements$dispatchDepth++;
             try {
-                var runtime = appliedenhancements$cycleRuntime;
-                var link = runtime == null || !runtime.hasActiveSeedProtection() ? null : getLastLink();
-                executed = link == null ? 0 : AdvancedAeBatchDispatch.execute(this, runtime,
-                        link.getCraftingID(), getInventory(), maxPatterns, craftingService, energyService, level,
-                        this::postChange, () -> setJobSuspended(true));
-                executed = executed == 0 ? original.call(maxPatterns, craftingService, energyService, level)
-                        : Math.max(0, executed);
+                if (managed && AelisJobBatchDispatch.available()) {
+                    appliedenhancements$batchLink = link;
+                    try {
+                        executed = AdvancedAeBatchDispatch.execute(this, standardJob, appliedenhancements$cycleRuntime,
+                                link.getCraftingID(), stock, maxPatterns, craftingService, energyService, level,
+                                this::postChange, () -> setJobSuspended(true));
+                        if (executed < 0) return 0; // Ambiguous ownership: suspended, no fallback or completion.
+                    } finally {
+                        appliedenhancements$batchLink = null;
+                    }
+                }
+                if (executed == 0 && (!managed || getLastLink() == link && !link.isCanceled()
+                        && !isJobSuspended() && !appliedenhancements$finishAfterBatch)) {
+                    if (tick) {
+                        appliedenhancements$callingTickHost = true;
+                        try {
+                            // Only protected fallback bypasses accelerators that skip the guarded extract/push loop.
+                            executed = appliedenhancements$requiresOrderedDispatch()
+                                    ? executeCrafting(maxPatterns, craftingService, energyService, level)
+                                    : original.call(this, maxPatterns, craftingService, energyService, level);
+                        } finally {
+                            appliedenhancements$callingTickHost = false;
+                        }
+                    } else {
+                        executed = original.call(maxPatterns, craftingService, energyService, level);
+                    }
+                }
             } finally {
                 appliedenhancements$dispatchDepth--;
             }
-            appliedenhancements$finishReturnedCycle();
+            if (executed >= 0 && (!managed || getLastLink() == link && !isJobSuspended())) {
+                appliedenhancements$finishReturnedJob();
+            }
             return executed;
         }
     }
@@ -117,7 +198,7 @@ public abstract class AdvancedAeCraftingCycleMixin implements QuantumCycleDispat
         AelisBatchExecutionContext.Dispatch dispatch;
         try {
             dispatch = AelisBatchExecutionContext.beginProviderDispatch(
-                    appliedenhancements$cycleRuntime, pattern.getDefinition(), inputs);
+                    AelisCycleDispatchScope.currentRuntime(), pattern.getDefinition(), inputs);
         } catch (IllegalStateException invalidBatch) {
             com.appliedenhancements.runtime.AelisPlanningLog.warn("Rejected invalid AELIS quantum CPU batch: {}", invalidBatch.getMessage());
             return false;
@@ -132,23 +213,22 @@ public abstract class AdvancedAeCraftingCycleMixin implements QuantumCycleDispat
     @WrapMethod(method = "insert")
     private long appliedenhancements$retainOutput(AEKey key, long amount, Actionable mode,
             Operation<Long> original) {
-        var runtime = appliedenhancements$cycleRuntime;
-        long before = runtime == null || key == null ? 0 : getWaitingFor(key);
-        long accepted = appliedenhancements$insertRetainedOutput(key, amount, mode, original);
-        if (runtime != null && mode == Actionable.MODULATE && key != null) {
+        var runtime = appliedenhancements$localRuntime();
+        if (runtime == null || key == null) return original.call(key, amount, mode);
+        long before = mode == Actionable.MODULATE ? getWaitingFor(key) : 0;
+        long accepted = appliedenhancements$insertRetainedOutput(runtime, key, amount, mode, original);
+        if (mode == Actionable.MODULATE) {
             runtime.recordReturned(key, Math.max(0, Math.min(amount, before - getWaitingFor(key))));
-            appliedenhancements$finishReturnedCycle();
+            appliedenhancements$finishReturnedJob();
         }
         return accepted;
     }
 
     @Unique
-    private long appliedenhancements$insertRetainedOutput(AEKey key, long amount, Actionable mode,
-            Operation<Long> original) {
-        var runtime = appliedenhancements$cycleRuntime;
+    private long appliedenhancements$insertRetainedOutput(AelisCycleRuntimeController runtime, AEKey key,
+            long amount, Actionable mode, Operation<Long> original) {
         var output = getFinalJobOutput();
-        if (runtime == null || !runtime.hasActiveSeedProtection() || amount <= 0
-                || key == null || output == null || !key.matches(output)) {
+        if (!runtime.hasActiveSeedProtection() || amount <= 0 || output == null || !key.matches(output)) {
             return original.call(key, amount, mode);
         }
         long stored = getInventory().extract(key, Long.MAX_VALUE, Actionable.SIMULATE);
@@ -185,50 +265,77 @@ public abstract class AdvancedAeCraftingCycleMixin implements QuantumCycleDispat
     @Inject(method = "writeToNBT", at = @At("RETURN"))
     private void appliedenhancements$saveCycle(CompoundTag tag, HolderLookup.Provider registries,
             CallbackInfo callback) {
+        if (hasJob()) tag.putBoolean(AelisJobBatchDispatch.JOB_TAG, appliedenhancements$aelisJob);
+        else tag.remove(AelisJobBatchDispatch.JOB_TAG);
+        if (hasJob() && appliedenhancements$finishAfterBatch) tag.putBoolean(APPLIEDENHANCEMENTS_FINISH_TAG, true);
+        else tag.remove(APPLIEDENHANCEMENTS_FINISH_TAG);
         if (hasJob() && appliedenhancements$cycleRuntime != null
                 && appliedenhancements$cycleRuntime.hasActiveSeedProtection()) {
             tag.put(APPLIEDENHANCEMENTS_CYCLE_TAG,
                     AelisCycleExecutionApi.writeRuntime(appliedenhancements$cycleRuntime, registries));
+        } else {
+            tag.remove(APPLIEDENHANCEMENTS_CYCLE_TAG);
         }
     }
 
     @Inject(method = "readFromNBT", at = @At("RETURN"))
     private void appliedenhancements$loadCycle(CompoundTag tag, HolderLookup.Provider registries,
             CallbackInfo callback) {
+        boolean hasOrigin = tag.contains(AelisJobBatchDispatch.JOB_TAG);
+        appliedenhancements$aelisJob = hasJob() && tag.getBoolean(AelisJobBatchDispatch.JOB_TAG);
+        appliedenhancements$finishAfterBatch = false;
         boolean saved = hasJob() && tag.contains(APPLIEDENHANCEMENTS_CYCLE_TAG);
         appliedenhancements$cycleRuntime = saved
                 ? AelisCycleExecutionApi.readRuntime(tag.getCompound(APPLIEDENHANCEMENTS_CYCLE_TAG), registries).orElse(null) : null;
         if (saved && appliedenhancements$cycleRuntime == null) {
             com.appliedenhancements.runtime.AelisPlanningLog.error("Invalid AELIS quantum CPU cycle state; cancelling job safely");
             cancel();
-        } else if (saved) {
-            AdvancedAeCycleRecovery.reconcile(this, appliedenhancements$cycleRuntime);
-        } else if (!saved && hasJob()) {
-            appliedenhancements$cycleRuntime = AdvancedAeCycleRecovery.recover(this, getInventory());
+        } else if (hasJob() && !AelisJobBatchDispatch.externallyOwned(this)) {
+            if (saved) {
+                AdvancedAeCycleRecovery.reconcile(this, appliedenhancements$cycleRuntime);
+            } else if (!hasOrigin) {
+                appliedenhancements$cycleRuntime = AdvancedAeCycleRecovery.recover(this, getInventory());
+            }
+            appliedenhancements$cycleRuntime = AdvancedAeCycleRecovery.prepare(this, appliedenhancements$cycleRuntime);
         }
-        appliedenhancements$cycleRuntime = AdvancedAeCycleRecovery.prepare(
-                this, appliedenhancements$cycleRuntime);
+        appliedenhancements$aelisJob |= appliedenhancements$cycleRuntime != null;
+        // Do not infer a finish request from an external host's projected remaining amount.
+        appliedenhancements$finishAfterBatch = appliedenhancements$aelisJob && appliedenhancements$cycleRuntime == null
+                && tag.getBoolean(APPLIEDENHANCEMENTS_FINISH_TAG);
     }
 
     @WrapMethod(method = "finishJob")
     private void appliedenhancements$awaitCycleReturns(boolean success, Operation<Void> original) {
-        if (success && appliedenhancements$cycleRuntime != null
-                && (!appliedenhancements$cycleRuntime.isCyclePhaseComplete()
-                        || appliedenhancements$dispatchDepth > 0)) return;
+        if (success && appliedenhancements$cycleRuntime == null && appliedenhancements$batchLink != null
+                && getLastLink() == appliedenhancements$batchLink) {
+            // The synchronous return settled the final output. Keep the job alive through task/power accounting.
+            appliedenhancements$finishAfterBatch = true;
+            return;
+        }
+        if (success) {
+            if (appliedenhancements$finishAfterBatch && isJobSuspended() && !AelisJobBatchDispatch.externallyOwned(this)) return;
+            var runtime = appliedenhancements$localRuntime();
+            if (runtime != null && (appliedenhancements$dispatchDepth > 0 || !runtime.isCyclePhaseComplete())) return;
+        }
         original.call(success);
     }
 
     @Unique
-    private void appliedenhancements$finishReturnedCycle() {
-        if (appliedenhancements$dispatchDepth == 0 && hasJob() && appliedenhancements$cycleRuntime != null
-                && appliedenhancements$cycleRuntime.isCyclePhaseComplete()
-                && AdvancedAeCycleRecovery.isOutputComplete(this)) {
+    private void appliedenhancements$finishReturnedJob() {
+        if (appliedenhancements$dispatchDepth != 0 || !hasJob()) return;
+        if (appliedenhancements$finishAfterBatch && !isJobSuspended() && !AelisJobBatchDispatch.externallyOwned(this)
+                || appliedenhancements$cycleRuntime != null && appliedenhancements$cycleRuntime.isCyclePhaseComplete()
+                        && !AelisJobBatchDispatch.externallyOwned(this) && AdvancedAeCycleRecovery.isOutputComplete(this)) {
             finishJob(true);
         }
     }
 
     @Inject(method = "finishJob", at = @At("TAIL"))
     private void appliedenhancements$finishCycle(boolean success, CallbackInfo callback) {
-        appliedenhancements$cycleRuntime = null;
+        if (!hasJob()) {
+            appliedenhancements$aelisJob = false;
+            appliedenhancements$cycleRuntime = null;
+            appliedenhancements$finishAfterBatch = false;
+        }
     }
 }
