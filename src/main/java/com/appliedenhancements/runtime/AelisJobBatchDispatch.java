@@ -9,7 +9,6 @@ import appeng.crafting.inv.ICraftingInventory;
 import com.appliedenhancements.api.AelisCpuBatchExecutor;
 import com.appliedenhancements.api.AelisCycleRuntimeController;
 import com.appliedenhancements.api.AelisExactCraftingCpu;
-import com.appliedenhancements.config.PlannerIntegration;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPath;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPathCarrier;
 import com.github.appliedenhancements.integration.ae2.AelisCycleExecutionPlanCarrier;
@@ -28,9 +27,9 @@ public final class AelisJobBatchDispatch {
     private AelisJobBatchDispatch() {}
 
     public static boolean planned(ICraftingPlan plan) {
-        return PlannerIntegration.enabled() && (plan instanceof AelisCalculationPathCarrier path
+        return plan instanceof AelisCalculationPathCarrier path
                 && path.molecularmanipulator$getCalculationPath() == AelisCalculationPath.AELIS
-                || plan instanceof AelisCycleExecutionPlanCarrier legacy && legacy.appliedenhancements$getCycleExecutionPlan() != null);
+                || plan instanceof AelisCycleExecutionPlanCarrier legacy && legacy.appliedenhancements$getCycleExecutionPlan() != null;
     }
 
     public static boolean available() { return NeoEcoParallelBatch.api() != null; }

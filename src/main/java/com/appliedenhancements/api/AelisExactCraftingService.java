@@ -61,7 +61,8 @@ public final class AelisExactCraftingService {
                     new GenericStack(request.output(), exactRequest.projection()), request.strategy());
         }
         return Workers.EXECUTOR.submit(() -> {
-            try (var scope = new ExactRequestScope(exactRequest)) {
+            try (var mode = new PlannerIntegration.PlanningScope(true);
+                    var scope = new ExactRequestScope(exactRequest)) {
                 var plan = calculation.run();
                 if (plan == null) throw new IllegalStateException("Exact calculation returned no plan");
                 return AelisCycleExecutionApi.copyMetadata(plan, plan);

@@ -4,7 +4,6 @@ import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.crafting.ICraftingProvider;
 import appeng.crafting.inv.ListCraftingInventory;
 import com.appliedenhancements.api.AelisCycleRuntimeController;
-import com.appliedenhancements.config.PlannerIntegration;
 import java.util.ArrayList;
 import java.util.function.Supplier;
 import org.jetbrains.annotations.Nullable;
@@ -38,10 +37,11 @@ public final class AelisCycleDispatchScope implements AutoCloseable {
 
     /** ECO 21.3 no longer passes the logic object. Never borrow a marker from another CPU or job. */
     public static boolean usesStandardWorkLoop(@Nullable Object job, ListCraftingInventory stock) {
-        if (!PlannerIntegration.enabled() || job == null) return false;
+        if (job == null) return false;
         var scope = CURRENT.get();
-        return scope != null && (scope.standardJob != null ? scope.standardJob == job
-                : scope.fallbackStock != null && scope.fallbackStock == stock);
+        return scope != null
+                && (scope.standardJob != null ? scope.standardJob == job
+                        : scope.fallbackStock != null && scope.fallbackStock == stock);
     }
 
     public static AelisCycleDispatchScope open(AelisCycleRuntimeController runtime) {
@@ -49,31 +49,23 @@ public final class AelisCycleDispatchScope implements AutoCloseable {
     }
 
     public static AelisCycleRuntimeController currentRuntime() {
-        if (!PlannerIntegration.enabled()) return null;
         var current = CURRENT.get();
         return current == null ? null : current.runtime.get();
     }
 
     public static Iterable<ICraftingProvider> providers(
             IPatternDetails pattern, Iterable<ICraftingProvider> providers) {
-        if (!PlannerIntegration.enabled()) return providers;
         var current = CURRENT.get();
         var runtime = current == null ? null : current.runtime.get();
-        if (current == null) {
-            return providers;
-        }
-        boolean cycleBatching = runtime != null && runtime.currentStep()
+        if (runtime == null) return providers;
+        boolean cycleBatching = runtime.currentStep()
                 .filter(step -> step.patternDefinition()
                         .equals(pattern.getDefinition()))
                 .isPresent();
+        if (!cycleBatching) return providers;
         var wrapped = new ArrayList<ICraftingProvider>();
         for (var provider : providers) {
-            // Exact-count capabilities are resolved through Omni's adapter
-            // registry. Preserve the published provider object outside an
-            // active cycle so identity-based provider registries remain valid.
-            wrapped.add(cycleBatching
-                    ? AelisSmartCycleBatchProvider.wrap(provider, pattern)
-                    : provider);
+            wrapped.add(AelisSmartCycleBatchProvider.wrap(provider, pattern));
         }
         return wrapped;
     }

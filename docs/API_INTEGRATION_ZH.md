@@ -13,19 +13,19 @@
 ## 启动模式与接口调用
 
 `config/appliedenhancements-common.toml` 中的 `crafting.aelis.enable_automatic_planner`
-是本模组对 AE2 **所有增强**的启动总开关，默认 `false`。客户端和服务端必须使用相同的值并
-完整重启；重载配置无法安装或移除类补丁。开启端要求本模组载荷，关闭端不注册这些载荷，
-模式不一致时无法连接。关闭时，本模组不修改 AE2 类及其数据包编解码器。**切换为关闭前，
-先完成或取消仍在执行的 AELIS 订单**：不会把运行中的订单迁移为原生任务或改写其 CPU 存档。
+设置默认值（`false`）。管理员可用 `/aelis true` 或 `/aelis false` 即时切换；
+附属可在模组初始化时或逻辑服务端线程调用 `AelisPlannerControlApi.setEnabled(true)`，
+并用 `isEnabled()` 查询状态。这是进程级覆盖，不是单次请求选项，也不写入文件。
+首次读取配置保留启动时的 API 覆盖，之后重载通用配置则恢复文件中的值。
 
-公开 Java 类型仍然存在。纯数据类型、只读数量/元数据查询和注册快照仍可用，
-但显式调用、接口实现、标签或注册都不能让原生 AE2 在关闭状态下启用增强：
+两种状态使用相同的钩子与网络编解码器，远程客户端以服务器设置为准。
+关闭只影响接收新的规划请求；已接受的计算、计划、CPU 订单和循环存档仍保留所需支持。
 
 | 关闭时调用 | 接口行为 |
 |---|---|
 | `AelisCraftingPlanner.tryExecute` 或旧 `MaxFastCraftingPlanner.tryExecute` | `applied()` 为 false，`shouldFallback()` 为 true（诊断文本 `integration_disabled`）。不产生异常或分支失败，不触发回调，不改写传入的树、库存和缺料计数；调用方继续宿主原有规划流程。 |
 | 两个 `AelisExactCraftingService.begin` 重载 | 在创建 Future 或启动任务前**同步抛出 `IllegalStateException`**，即使数量为零或能用 long 表示也如此。需要原生订单时，请自行对可表示的数量调用 AE2 的 `ICraftingService`；不会截断大整数来启动原生任务。 |
-| `AelisCycleExecutionApi.preparePlan`、`attachToPlan`、`attachExecutionMetadata`、`copyMetadata` | 原样返回传入的计划（`copyMetadata` 返回目标），不会包装计划、附加元数据或给原生 CPU 添加能力。投料辅助方法使用原库存，原生调度不会获得本模组的循环限制、进度记账或 Provider 批次回调。 |
+| 计划与循环辅助 API | `attachToPlan` 和 `attachExecutionMetadata` 不附加新元数据。`preparePlan` 和 `copyMetadata` 仍处理已有 AELIS 元数据；已有循环继续执行投料及批量限制。 |
 | 终端、样板与物品操作 | 注册数据仍可记录和列出，但终端 `supports` 为 false。本模组不会为这些联动触发解析器或菜单回调，也不调用 AE2 的样板解码。无法启用快速移动，`paste` 返回 false。`PatternBatchMoveApi.requestMove` 不发包，`execute` 返回失败的 `Result`（`Failure.INVALID_MENU`，移动数量为零）。 |
 
 除另有说明外，下文描述的是**总开关开启时**的接入方式。规划、CPU 与存档、存储、界面、
@@ -164,7 +164,7 @@ if (ModList.get().isLoaded("appliedenhancements")) {
 | 批量移动 | Common Setup 注册服务端处理器；客户端调用 `requestMove`，服务端可调用 `execute` | 公共 API 没有结果回调或 Future；以服务端菜单更新为准，或由接入方增加结果协议 |
 | 无限磁盘物品标签 | 服务端数据包加载物品标签，在标签可用后查询 | Minecraft 同步物品标签。Java 标记接口仅表示本地类型能力，不是同步机制 |
 
-客户端和服务端使用同一 Applied Enhancements 构建和启动模式。**开启时要求载荷协议 `12`**，用于同步功能配置、计算进度、规划来源、精确材料与存储数量并按需传输合成图。合成图用于计划界面，每包最多包含 512 个材料节点、2048 条边，大小上限 512 KiB。精确样板次数、注册表和 CPU 执行状态留在服务端。**关闭时不注册本模组的网络通道，AE2 自身的 `CraftingStatus` 编码和数据包保持原样。**
+客户端和服务端使用同一 Applied Enhancements 构建。两种状态都要求载荷协议 `13`，并使用相同的 AE2 `CraftingStatus` 扩展。登录和设置切换时同步服务器的实时值。其他载荷同步计算进度、规划来源、精确材料与存储数量，并按需传输合成图（每包最多 512 个材料节点、2048 条边、大小上限 512 KiB）。精确样板次数、注册表和 CPU 执行状态留在服务端。
 
 注册 API 提供不可修改的快照，但没有注销或替换操作。不要在每次读档、打开界面或连接服务器时重复注册。规划回调在计算上下文中运行，可能位于工作线程；访问界面或世界时，应切换到对应所属线程。
 
@@ -180,7 +180,7 @@ if (ModList.get().isLoaded("appliedenhancements")) {
 
 ### 基本规则
 
-- 显式与自动 AELIS 规划均需启动总开关。模组已加载或已构造规划器，不代表 AE2 接入已启用；调用方必须处理 `shouldFallback()`。
+- 显式与自动 AELIS 规划均需实时开关。模组已加载或已构造规划器，不代表 AELIS 已启用；调用方必须处理 `shouldFallback()`。
 - 每次 AE2 合成计算创建一个 `AelisCraftingPlanner` 实例。
 - 同一计算的真实尝试与模拟尝试可以复用该实例。
 - 实例不是线程安全的，不得跨计算根节点或并行线程共享。
@@ -802,7 +802,7 @@ KubeJS 仅支持通过物品标签标记无限磁盘。以下能力没有 KubeJS
 
 - [ ] 只从稳定 API 包导入类型。
 - [ ] 可选兼容代码已隔离，缺少 Applied Enhancements 时不会触发类加载。
-- [ ] 关闭总开关启动时，即使附属显式调用 API，AE2 的规划、菜单、存档和数据包也保持原样；开启模式另用两端一致的配置进行验证。
+- [ ] 关闭时新的原生请求由 AE2 规划，显式 AELIS 规划拒绝请求；提交精确请求前可用 API 启用，并验证服务器同步后续切换。
 - [ ] 客户端 API 只在客户端类和 Client Setup 中使用。
 - [ ] 注册 ID 使用接入方自己的命名空间且不会重复。
 - [ ] AELIS 实例没有跨计算或跨线程共享。

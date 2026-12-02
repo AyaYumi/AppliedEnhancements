@@ -1,9 +1,11 @@
 package com.appliedenhancements.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.appliedenhancements.CraftingOrderMode;
+import com.appliedenhancements.config.PlannerIntegration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -24,7 +26,7 @@ class ServerConfigSyncStateTest {
     void serverHandshakeOverridesLocalValues() {
         var local = new ServerConfigSyncState.Values(CraftingOrderMode.DISABLED, false, false);
 
-        ServerConfigSyncState.accept(CraftingOrderMode.LONG_MAX, true, true);
+        ServerConfigSyncState.accept(new ServerConfigSyncPayload(CraftingOrderMode.LONG_MAX, true, true, true), false);
 
         assertEquals(
                 new ServerConfigSyncState.Values(CraftingOrderMode.LONG_MAX, true, true),
@@ -33,18 +35,19 @@ class ServerConfigSyncStateTest {
     }
 
     @Test
-    void disconnectRestoresTheLocalFallback() {
-        var local = new ServerConfigSyncState.Values(CraftingOrderMode.DISABLED, true, false);
-        ServerConfigSyncState.accept(CraftingOrderMode.BIG_INTEGER, false, true);
-
-        ServerConfigSyncState.reset();
-
-        assertEquals(local, ServerConfigSyncState.currentOr(local));
-    }
-
-    @Test
-    void rejectsAnInvalidServerMaximum() {
-        assertThrows(IllegalArgumentException.class,
-                () -> ServerConfigSyncState.accept(null, true, true));
+    void remoteSwitchOverridesLocalUntilDisconnect() {
+        PlannerIntegration.applyConfig(true, true);
+        try {
+            ServerConfigSyncState.accept(new ServerConfigSyncPayload(CraftingOrderMode.BIG_INTEGER, true, true, false), false);
+            assertFalse(PlannerIntegration.enabled());
+            assertFalse(ServerConfigSyncState.isBigIntegerEnabled());
+            ServerConfigSyncState.accept(new ServerConfigSyncPayload(CraftingOrderMode.BIG_INTEGER, true, true, true), false);
+            assertTrue(ServerConfigSyncState.isBigIntegerEnabled());
+            ServerConfigSyncState.accept(new ServerConfigSyncPayload(CraftingOrderMode.BIG_INTEGER, true, true, false), false);
+            ServerConfigSyncState.reset();
+            assertTrue(PlannerIntegration.enabled());
+        } finally {
+            PlannerIntegration.applyConfig(false, true);
+        }
     }
 }

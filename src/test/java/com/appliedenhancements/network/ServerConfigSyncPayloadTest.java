@@ -9,15 +9,16 @@ import org.junit.jupiter.api.Test;
 
 class ServerConfigSyncPayloadTest {
     @Test
-    void roundTripsTheFullLongRange() {
-        var expected = new ServerConfigSyncPayload(CraftingOrderMode.BIG_INTEGER, false, true);
-        var buffer = Unpooled.buffer();
-        try {
-            ServerConfigSyncPayload.STREAM_CODEC.encode(buffer, expected);
-
-            assertEquals(expected, ServerConfigSyncPayload.STREAM_CODEC.decode(buffer));
-        } finally {
-            buffer.release();
+    void synchronizesLivePlannerStateIndependentlyOfTheOrderRange() {
+        for (boolean enabled : new boolean[]{false, true}) {
+            var expected = new ServerConfigSyncPayload(CraftingOrderMode.BIG_INTEGER, false, true, enabled);
+            var buffer = Unpooled.buffer();
+            try {
+                ServerConfigSyncPayload.STREAM_CODEC.encode(buffer, expected);
+                assertEquals(expected, ServerConfigSyncPayload.STREAM_CODEC.decode(buffer));
+            } finally {
+                buffer.release();
+            }
         }
     }
 

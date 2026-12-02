@@ -85,14 +85,14 @@ public final class Config {
 
         ENABLE_AUTOMATIC_AELIS_PLANNER = builder
                 .comment(
-                        "Master switch for patches to native AE2 and addons, including API requests. Standalone enhanced devices are independent.",
-                        "Restart the game/server after changing it. Use the same mode on clients and server.",
-                        "Finish or cancel AELIS jobs before disabling; AE2 cannot interpret saved AELIS cycle state on its own.",
-                        "原生 AE2 及其附属的增强总开关，包含显式 API 请求。独立的增强 ME 设备不受此开关影响。",
-                        "修改后需要重启；客户端和服务器须使用相同模式。关闭前请完成或取消 AELIS 订单。",
+                        "Enable AELIS planning and execution integration. Can be changed at runtime in the config screen.",
+                        "Mod integrations can override it with AelisPlannerControlApi.setEnabled during startup.",
+                        "In multiplayer, the server setting is authoritative and is synchronized to connected clients.",
+                        "启用 AELIS 规划和执行兼容层，可在游戏内配置界面即时切换。",
+                        "其他模组可在启动期间调用 AelisPlannerControlApi.setEnabled 调整开关。",
+                        "多人游戏以服务器设置为准，并同步给已连接的客户端。",
                         "Default / 默认值: false")
                 .translation("appliedenhancements.config.enable_automatic_aelis_planner")
-                .gameRestart()
                 .define("enable_automatic_planner", false);
 
         ENABLE_AELIS_PLAN_SCREEN = builder

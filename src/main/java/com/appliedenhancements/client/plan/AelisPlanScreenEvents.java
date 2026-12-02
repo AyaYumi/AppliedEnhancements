@@ -2,6 +2,7 @@ package com.appliedenhancements.client.plan;
 
 import appeng.client.gui.me.crafting.CraftConfirmScreen;
 import com.appliedenhancements.Config;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPath;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPathMenuBridge;
 import java.util.Collections;
@@ -50,7 +51,7 @@ public final class AelisPlanScreenEvents {
                 || !AelisPlanLayout.fit(width, height).usable()) return false;
         var menu = ((CraftConfirmScreen) screen).getMenu();
         return menu instanceof AelisCalculationPathMenuBridge bridge
-                && (menu.getPlan() == null ? allowWaiting
+                && (menu.getPlan() == null ? allowWaiting && PlannerIntegration.enabled()
                         : bridge.molecularmanipulator$getCalculationPath() == AelisCalculationPath.AELIS);
     }
 

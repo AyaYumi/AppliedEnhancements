@@ -123,6 +123,9 @@ public abstract class AdvancedAeCraftingCycleMixin implements QuantumCycleDispat
     @WrapMethod(method = "executeCrafting")
     private int appliedenhancements$withCycleScope(int maxPatterns, CraftingService craftingService,
             IEnergyService energyService, Level level, Operation<Integer> original) {
+        if (!appliedenhancements$aelisJob && appliedenhancements$cycleRuntime == null) {
+            return original.call(maxPatterns, craftingService, energyService, level);
+        }
         if (appliedenhancements$dispatchDepth != 0) {
             // A tick accelerator declined: continue the host body once, without trying the batch again.
             if (!appliedenhancements$callingTickHost) return 0;

@@ -1,9 +1,6 @@
 package com.appliedenhancements.network;
 
-import com.appliedenhancements.AppliedEnhancements;
 import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.bus.api.IEventBus;
-import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -16,9 +13,8 @@ public final class ServerConfigSyncEvents {
     private ServerConfigSyncEvents() {
     }
 
-    public static void register(IEventBus modEventBus) {
+    public static void register() {
         NeoForge.EVENT_BUS.addListener(ServerConfigSyncEvents::onPlayerLoggedIn);
-        modEventBus.addListener(ServerConfigSyncEvents::onConfigReloaded);
     }
 
     private static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
@@ -27,10 +23,7 @@ public final class ServerConfigSyncEvents {
         }
     }
 
-    private static void onConfigReloaded(ModConfigEvent.Reloading event) {
-        if (!AppliedEnhancements.MODID.equals(event.getConfig().getModId())) {
-            return;
-        }
+    public static void syncCurrentSettings() {
         var server = ServerLifecycleHooks.getCurrentServer();
         if (server == null) {
             return;

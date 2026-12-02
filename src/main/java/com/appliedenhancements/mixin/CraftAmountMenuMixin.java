@@ -7,6 +7,7 @@ import appeng.menu.me.crafting.CraftAmountMenu;
 import com.appliedenhancements.Config;
 import com.appliedenhancements.ae2.ExactCraftingMenuBridge;
 import com.appliedenhancements.api.AelisCraftingRequest;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.network.ExactCraftingAmountPayload;
 import com.appliedenhancements.runtime.CraftingSubmissionScope;
 import java.math.BigInteger;
@@ -38,7 +39,7 @@ public abstract class CraftAmountMenuMixin implements ExactCraftingMenuBridge {
     @Override
     public void appliedenhancements$confirmExact(BigInteger amount, boolean missing, boolean autoStart) {
         var menu = (CraftAmountMenu) (Object) this;
-        if (menu.isClientSide() || whatToCraft == null || amount.signum() <= 0
+        if (!PlannerIntegration.enabled() || menu.isClientSide() || whatToCraft == null || amount.signum() <= 0
                 || !menu.stillValid(menu.getPlayer())) return;
         if (amount.compareTo(BigInteger.valueOf(Integer.MAX_VALUE)) <= 0) {
             menu.confirm(amount.intValueExact(), missing, autoStart);

@@ -6,16 +6,11 @@ import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
-/** One switch for all targets, including accessors, optional addon bridges and packet codecs. */
+/** Keeps optional addon bridges safe while allowing runtime AELIS activation. */
 public final class PlannerMixinPlugin implements IMixinConfigPlugin {
-    @Override public void onLoad(String mixinPackage) {
-        // Capture the startup switch before mixin selection and the COMMON config load.
-        PlannerIntegration.enabled();
-    }
+    @Override public void onLoad(String mixinPackage) {}
 
     @Override public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (!PlannerIntegration.enabled()) return false;
-        // Missing @Pseudo targets still emit a warning during Mixin's class lookup.
         // Check the game loader's class resources without loading any addon classes.
         if (targetClassName.startsWith("com.neuvillette.ae2ct.")
                 || targetClassName.startsWith("net.pedroksl.advanced_ae.")

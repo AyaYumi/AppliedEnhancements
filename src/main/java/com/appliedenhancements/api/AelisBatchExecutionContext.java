@@ -39,7 +39,7 @@ public final class AelisBatchExecutionContext {
     /** Explicit runtime entry point for independent CPUs that do not use the native scheduling scope. */
     public static AelisBatchExecutionContext acquire(AelisCycleRuntimeController runtime,
             AEKey pattern, ICraftingInventory source) {
-        return new AelisBatchExecutionContext(PlannerIntegration.enabled() ? runtime : null, pattern, source);
+        return new AelisBatchExecutionContext(runtime, pattern, source);
     }
 
     /** Null means this pattern cannot currently execute. */
@@ -56,7 +56,7 @@ public final class AelisBatchExecutionContext {
      * dispatch withdraws its expected production while preserving returns for earlier work.
      */
     public Dispatch beginDispatch(KeyCounter[] inputs, long crafts) {
-        if (!PlannerIntegration.enabled()) return Dispatch.INACTIVE;
+        if (runtime == null && !PlannerIntegration.enabled()) return Dispatch.INACTIVE;
         if (crafts <= 0 || crafts > maximumCrafts) {
             throw new IllegalStateException("Batch exceeds the current cycle execution step");
         }
@@ -66,7 +66,7 @@ public final class AelisBatchExecutionContext {
     /** Native provider hooks share an enclosing batch transaction, avoiding double advancement. */
     public static Dispatch beginProviderDispatch(AelisCycleRuntimeController runtime,
             AEKey pattern, KeyCounter[] inputs) {
-        if (!PlannerIntegration.enabled()) return Dispatch.INACTIVE;
+        if (runtime == null && !PlannerIntegration.enabled()) return Dispatch.INACTIVE;
         if (matches(runtime, pattern, inputs)) return new Dispatch(DISPATCH.get());
         long crafts = AelisCycleDispatch.dispatchedProviderPush(runtime, pattern, inputs);
         return begin(runtime, pattern, inputs, crafts == 0 ? 1 : crafts);

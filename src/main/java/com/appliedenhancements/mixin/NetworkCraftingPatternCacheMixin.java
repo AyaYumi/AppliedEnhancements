@@ -1,5 +1,6 @@
 package com.appliedenhancements.mixin;
 
+import com.appliedenhancements.config.PlannerIntegration;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -14,6 +15,7 @@ public abstract class NetworkCraftingPatternCacheMixin {
 
     @Inject(method = "sortPatterns", at = @At("RETURN"))
     private void appliedenhancements$cacheSortedPatterns(CallbackInfo callback) {
+        if (!PlannerIntegration.enabled()) return;
         // AE2 19.2.18 leaves this set after sorting. Every lookup then scans and
         // sorts all provider copies again, even when distinct() returns one pattern.
         // Mounting/unmounting patterns already marks the index dirty for us.

@@ -7,6 +7,7 @@ import appeng.api.stacks.AEKey;
 import appeng.menu.me.crafting.CraftingPlanSummary;
 import appeng.menu.me.crafting.CraftingPlanSummaryEntry;
 import com.appliedenhancements.Config;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.Ae2CraftingTreeCompat;
 import com.appliedenhancements.util.SaturatingLongMath;
 import com.github.appliedenhancements.integration.ae2.AelisBigIntegerCraftAmountsCarrier;
@@ -67,7 +68,7 @@ public abstract class CraftingPlanSummaryMixin {
     private static void appliedenhancements$enhanceMaterialCalculation(
             IGrid grid, IActionSource actionSource, ICraftingPlan job,
             CallbackInfoReturnable<CraftingPlanSummary> callback) {
-        if (!Config.ENABLE_ENHANCED_MATERIAL_CALCULATION.get()) {
+        if (!PlannerIntegration.enabled() || !Config.ENABLE_ENHANCED_MATERIAL_CALCULATION.get()) {
             return;
         }
 

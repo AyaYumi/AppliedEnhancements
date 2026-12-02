@@ -18,7 +18,6 @@ public final class AdvancedAeCycleRecovery {
     private AdvancedAeCycleRecovery() {}
 
     public static boolean isOutputComplete(Object logic) {
-        if (!PlannerIntegration.enabled()) return false;
         try {
             Object job = read(logic, "job");
             return job != null && (Long) read(job, "remainingAmount") == 0;
@@ -30,7 +29,7 @@ public final class AdvancedAeCycleRecovery {
     /** Completes older phase metadata after any task normalization or legacy recovery. */
     public static AelisCycleRuntimeController prepare(
             Object logic, AelisCycleRuntimeController runtime) {
-        if (!PlannerIntegration.enabled() || runtime == null || runtime.plan().phase() != null) return runtime;
+        if (runtime == null || runtime.plan().phase() != null) return runtime;
         try {
             Object job = read(logic, "job");
             if (job == null) return runtime;
@@ -50,7 +49,7 @@ public final class AdvancedAeCycleRecovery {
 
     /** Repairs scaled pending tasks without restarting an already persisted cycle schedule. */
     public static void reconcile(Object logic, AelisCycleRuntimeController runtime) {
-        if (!PlannerIntegration.enabled() || runtime == null) return;
+        if (runtime == null) return;
         try {
             Object job = read(logic, "job");
             if (job == null) return;

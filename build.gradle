@@ -202,7 +202,7 @@ tasks.withType(JavaCompile).configureEach {
     options.compilerArgs.add('-Xlint:deprecation')
 }
 
-// Mixin selection is immutable per JVM; run enabled contracts against a real startup config.
+// Standalone API tests use separate working directories for configured enabled and disabled defaults.
 tasks.withType(Test).configureEach {
     systemProperty 'appliedenhancements.test.projectDir', projectDir.absolutePath
     systemProperty 'appliedenhancements.test.jei', !project.hasProperty('withoutJei')

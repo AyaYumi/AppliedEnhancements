@@ -2,6 +2,7 @@ package com.appliedenhancements.network;
 
 import com.appliedenhancements.Config;
 import com.appliedenhancements.CraftingOrderMode;
+import com.appliedenhancements.config.PlannerIntegration;
 import org.jetbrains.annotations.ApiStatus;
 
 /** Client view of server-authoritative settings used by client-side menus. */
@@ -9,14 +10,14 @@ import org.jetbrains.annotations.ApiStatus;
 public final class ServerConfigSyncState {
     private static volatile Values synchronizedValues;
     public static boolean isBigIntegerEnabled() {
-        return current().craftingOrderMode().supportsBigInteger();
+        return PlannerIntegration.enabled() && current().craftingOrderMode().supportsBigInteger();
     }
 
     private ServerConfigSyncState() {
     }
 
     public static boolean isLongRangeCraftingEnabled() {
-        return current().craftingOrderMode().isEnabled();
+        return PlannerIntegration.enabled() && current().craftingOrderMode().isEnabled();
     }
 
     public static long getMaxCraftingOrderAmount() {
@@ -24,23 +25,23 @@ public final class ServerConfigSyncState {
     }
 
     public static boolean isProgressDisplayEnabled() {
-        return current().progressDisplayEnabled();
+        return PlannerIntegration.enabled() && current().progressDisplayEnabled();
     }
 
     public static boolean isInfiniteStorageLimitBypassEnabled() {
-        return current().infiniteStorageLimitBypassEnabled();
+        return PlannerIntegration.enabled() && current().infiniteStorageLimitBypassEnabled();
     }
 
-    static void accept(CraftingOrderMode craftingOrderMode,
-            boolean progressDisplayEnabled, boolean infiniteStorageLimitBypassEnabled) {
-        synchronizedValues = new Values(
-                craftingOrderMode,
-                progressDisplayEnabled,
-                infiniteStorageLimitBypassEnabled);
+    static void accept(ServerConfigSyncPayload payload, boolean integrated) {
+        synchronizedValues = new Values(payload.craftingOrderMode(), payload.progressDisplayEnabled(),
+                payload.infiniteStorageLimitBypassEnabled());
+        // The integrated server already shares the local value. Do not let an older packet roll it back.
+        if (!integrated) PlannerIntegration.applyServerValue(payload.plannerEnabled());
     }
 
     static void reset() {
         synchronizedValues = null;
+        PlannerIntegration.applyServerValue(null);
     }
 
     static Values currentOr(Values fallback) {

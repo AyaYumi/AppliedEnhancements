@@ -1,32 +1,59 @@
 package com.appliedenhancements.config;
 
 import java.nio.file.Path;
-import net.neoforged.fml.loading.FMLConfig;
 import net.neoforged.fml.loading.FMLPaths;
-import org.slf4j.LoggerFactory;
 
-/** Process-wide switch. Mixin selection precedes the COMMON config load; never re-read it mid-session. */
+/** Runtime AELIS switch shared by mixins, APIs, and connected clients. */
 public final class PlannerIntegration {
-    private static final boolean ENABLED = readStartupMode();
+    private static volatile boolean localEnabled = FMLPaths.CONFIGDIR.get() == null
+            && ConfigFileMigration.readStartupMode(Path.of("config"), Path.of("defaultconfigs"));
+    private static volatile Boolean serverValue;
+    private static boolean apiOverride;
+    private static final ThreadLocal<PlanningScope> PLANNING = new ThreadLocal<>();
 
     private PlannerIntegration() {}
 
     public static boolean enabled() {
-        return ENABLED;
+        var remote = serverValue;
+        return remote != null ? remote : localEnabled;
     }
 
-    private static boolean readStartupMode() {
-        Path game = FMLPaths.GAMEDIR.get();
-        Path config = FMLPaths.CONFIGDIR.get();
-        // Standalone API hosts have no ModLauncher paths. Use the same layout as a game instance.
-        try {
-            return ConfigFileMigration.readStartupMode(config != null ? config : Path.of("config"),
-                    game != null ? game.resolve(FMLConfig.defaultConfigPath()) : Path.of("defaultconfigs"));
-        } catch (RuntimeException invalid) {
-            LoggerFactory.getLogger("appliedenhancements").error(
-                    "Cannot read startup configuration; leaving AE2 integration disabled: {}",
-                    invalid.toString().replace('\r', ' ').replace('\n', ' '));
-            return false;
+    /** API overrides take precedence over the initial config load, then yield to a later config reload. */
+    public static synchronized void enableFromApi(boolean value) {
+        apiOverride = true;
+        localEnabled = value;
+    }
+
+    /** Applies the loaded common config. Initial loading preserves an earlier mod API request. */
+    public static synchronized void applyConfig(boolean value, boolean reload) {
+        if (reload) apiOverride = false;
+        if (!apiOverride) localEnabled = value;
+    }
+
+    /** A remote server never changes the local setting. Integrated servers share the local setting. */
+    public static void applyServerValue(Boolean value) {
+        serverValue = value;
+    }
+
+    /** A calculation keeps the mode it was admitted with, including during config reloads. */
+    public static boolean planningEnabled() {
+        var scope = PLANNING.get();
+        return scope != null ? scope.enabled : enabled();
+    }
+
+    public static final class PlanningScope implements AutoCloseable {
+        private final PlanningScope previous = PLANNING.get();
+        private final boolean enabled;
+
+        public PlanningScope(boolean enabled) {
+            this.enabled = enabled;
+            PLANNING.set(this);
+        }
+
+        @Override
+        public void close() {
+            if (previous == null) PLANNING.remove();
+            else PLANNING.set(previous);
         }
     }
 }

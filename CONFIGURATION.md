@@ -6,40 +6,37 @@ Applied Enhancements **1.2.0** uses `config/appliedenhancements-common.toml`
 in each instance.
 API integration: [English](docs/API_INTEGRATION.md) · [中文](docs/API_INTEGRATION_ZH.md)
 
-## Startup mode
+## Runtime switch
 
-**AE2 stays native by default.** The existing `crafting.aelis.enable_automatic_planner`
-key is the master switch for patches to **native AE2 behavior**, not just planner
-selection. Standalone enhanced devices are independent. To opt in to the patches,
-edit the existing section on **both client and server**:
+`crafting.aelis.enable_automatic_planner` defaults to `false`. Set the local
+default in **Mods → Applied Enhancements → Config**, or edit the server's
+existing section:
 
 ```toml
 [crafting.aelis]
 enable_automatic_planner = true
 ```
 
-The mode is chosen before classes are patched and is fixed until process exit.
-Unless the startup configuration enables integration, AE2 stays native. Use the
-same value on both sides and fully restart both; reloading the config, reopening
-a world or reconnecting cannot change the running mode. An enabled peer requires
-the mod's protocol `12` payloads; an off peer registers none. NeoForge rejects
-mixed modes rather than letting the two sides use different AE2 status codecs.
+Operators can run `/aelis true`, `/aelis false` or `/aelis` (query) without
+restarting. Commands and `AelisPlannerControlApi.setEnabled` override the live
+value without writing the file; a common config reload reapplies the saved value.
+Multiplayer clients follow the server, regardless of their local default.
 
-**Before switching off, finish or cancel active AELIS crafting jobs while the
-integration is still enabled.** The switch does not migrate live jobs or rewrite
-CPU save data into native AE2 jobs.
+Disabling affects new calculations. Already admitted calculations and AELIS jobs
+keep their planning and execution support. Both modes use payload protocol `13`.
+Standalone enhanced devices are independent.
 
 ## Options
 
-Except for the master switch, the effects below apply **only when it is on**.
-A default of `true` for a cache or screen is not an exception.
+Most integration options are used only while AELIS is enabled. Options used by
+an existing AELIS job can also apply while it finishes.
 
 | Path | Default | Behavior / range |
 | --- | --- | --- |
 | `crafting.max_crafting_order_amount` | DISABLED | Host input, long input or BigInteger input; submitted requests keep the host planning flow |
 | `crafting.enable_progress_display` | false | Calculation progress and planner-path display |
 | `crafting.enable_enhanced_material_calculation` | false | Enhanced preview stock/crafting/missing statistics |
-| `crafting.aelis.enable_automatic_planner` | false | Startup master for patches to native AE2, including explicit API actions; both sides must match |
+| `crafting.aelis.enable_automatic_planner` | false | Default live setting for automatic AELIS and explicit planning APIs |
 | `crafting.aelis.enable_plan_screen` | true | Local client AELIS plan-review screen; false keeps AE2's original confirmation screen without changing planning or execution |
 | `crafting.aelis.enable_big_integer_planning` | true | Arithmetic preference for automatic AELIS; with the master on, explicit exact service requests remain exact even if this preference is false |
 | `crafting.aelis.max_nodes` | 100000 | 1000–1,000,000 nodes per attempt |
@@ -70,22 +67,19 @@ ranges and allowed values. Keep the stored identifiers below when editing TOML.
 
 ## What the master switch covers
 
-When off, this mod applies **none** of the common or client Mixins in its
-[manifest](src/main/resources/appliedenhancements.mixins.json), including field
-accessors, invokers and marker interfaces. Its setup, event, networking, JEI and
-public API paths cannot activate the following effects separately. Other mods
-retain their own behavior; this switch controls Applied Enhancements only.
+Mixin bridges, optional integrations and network registration stay installed so
+the setting can change without reloading classes or disconnecting clients.
 
-| Area | Changes made only in enabled mode |
+| Area | Applied Enhancements integration |
 | --- | --- |
 | Planning and confirmation | Intercept calculation attempts and tree requests; solve cycles, track exact requests, missing materials, crafts and bytes across simulation states, and attach metadata to plans and summaries. Open AELIS confirmations can reserve finite stock against new plans and extraction; waiting-input submission is available from the plan screen. |
-| CPU execution, progress and saves | Add cycle capability to supported CPUs; limit task and input batches, retain seeds, settle returned outputs, and defer successful completion until the cycle finishes. Provider lookup, paired batch callbacks and ordered sparse processing-pattern pushes affect dispatch and refunds. Job and elapsed-work counters feed progress; CPU NBT can store the full task list, inventory and AELIS cycle state for recovery. Off, AE2 alone handles its jobs and saves. |
+| CPU execution, progress and saves | Cycle-aware CPUs limit task and input batches, retain seeds, settle returns, and defer successful completion until the cycle finishes. This support and saved state remain available for existing jobs when new planning is off. |
 | Pattern caches | Cache encoded input validation and container-return keys under `performance.pattern_cache`. Separately, mark the network provider's sorted pattern list clean after sorting; that fix also requires the master. |
 | Storage, I/O and infinite supply | Index candidate slots on the storage bus; reuse validated import/export routing hints and import facades, and skip exhausted or zero-amount probes. Track mounted cells and wrappers; the infinite option can change permitted extraction, listings and crafting simulations for explicitly marked sources. A tag or large count alone does not change native AE2. |
 | Terminals, menus, widgets and rendering | Extend the amount field and confirmation menu; add the plan screen, graph, progress/CPU labels and tooltips, status sorting and exact amount rendering. Pattern terminals gain filters, source tooltips, group/slot controls, box selection and atomic Cut/Paste. GUI bindings and input/render events drive Quick Move and ME item actions, including server-validated extraction. The infinite option also changes compact amounts and cell tooltip previews. |
-| Packets and codecs | Register mod payloads for login/reload settings, calculation progress/path and material totals, exact quantities, graph requests/replies, waiting-input start, pattern moves and item extraction. Separately, extend AE2's own `CraftingStatus` read/write format with exact entry counts and batch data. **Off: no mod channels, sends or handlers, and no extra bytes in AE2 traffic.** |
-| Optional mods | AdvancedAE quantum CPU execution and saves; Data Energistics virtual order completion; Useless/ExtendedAE Plus smart-doubling compatibility and Omni/Molecular batch adapters; AE2 Crafting Tree totals and widget labels; ExtendedAE and AE2WTLib terminal controls and wireless amount handling; JEI item actions/bookmarks; Configured nested saves and translated enum labels/tooltips. None of these hooks is installed by Applied Enhancements when off. |
-| Public API | Explicit AELIS and legacy MaxFast requests cannot opt native AE2 into planning, plan rewrites or CPU execution. Addon registrations cannot activate terminal or inventory actions. Public Java types, pure value/metadata helpers, config, translations and the infinite-cell tag still exist. See the [API's disabled-mode contracts](docs/API_INTEGRATION.md#startup-mode-and-api-calls). |
+| Packets and codecs | Both modes register the same channels and exact `CraftingStatus` codec, including login and live settings sync. |
+| Optional mods | Bridges remain available when the corresponding addon is installed. |
+| Public API | See [live and disabled-mode contracts](docs/API_INTEGRATION.md#startup-mode-and-api-calls). |
 
 ## Enhanced ME devices
 
@@ -162,32 +156,28 @@ retry, cancellation or material ownership.
 
 ## 中文
 
-**默认保留原生 AE2。** `config/appliedenhancements-common.toml` 中已有的
-`crafting.aelis.enable_automatic_planner` 是本模组对原版 AE2 行为的补丁总开关，不只是自动规划；独立增强设备不受该开关限制。
-要启用，请在客户端和服务端已有的 `[crafting.aelis]` 节中都设置
-`enable_automatic_planner = true`，然后完整重启两端。模式在启动时、类变换前确定；
-重载配置、重进世界或重连均不切换模式。开启端要求本模组的协议 `12` 载荷，关闭端不注册
-任何载荷，因此两端设置不一致时无法连接，不会混用两种 AE2 状态包格式。
+`crafting.aelis.enable_automatic_planner` 默认关闭。可在「模组 → Applied Enhancements → 配置」
+修改本地默认值，专用服务端则修改 `config/appliedenhancements-common.toml`。
+管理员可直接执行 `/aelis true`、`/aelis false` 或 `/aelis`（查询），无需重启。
+命令与 `AelisPlannerControlApi.setEnabled` 不写入配置文件；重载通用配置会恢复保存的值。
+联机以服务器设置为准，开关两种状态均使用载荷协议 `13`。
 
-**切换为关闭前，先在开启状态下完成或取消所有正在执行的 AELIS 订单。**
-总开关不会将运行中的订单迁移为原生任务，也不会为此改写 CPU 存档。
+关闭只影响新的规划。已接受的计算与 AELIS 订单保留规划和执行支持；独立增强设备不受影响。
 
 ### 总开关涵盖的改动
 
-关闭时，[清单](src/main/resources/appliedenhancements.mixins.json) 中的通用和客户端
-Mixin（包括访问器、方法调用桥接和标记接口）一律不应用；事件、载荷、可选联动及显式 API
-也不会改变原生 AE2。其他模组自身的功能不受本开关控制。
+Mixin 桥接、可选联动与网络注册始终保留，切换不需要重启或重新连接。
 
-| 领域 | 仅在总开关开启时生效的增强 |
+| 领域 | Applied Enhancements 联动 |
 | --- | --- |
 | 规划与确认 | 介入计算尝试及合成树请求，求解循环，在模拟状态、计划与摘要中跟踪精确订单、缺料、合成量和字节数；手动确认预留有限库存，计划界面可提交等待补料订单。 |
-| CPU、进度与存档 | 限定循环任务及投料批次，保留种子、结算返回物、延后任务完成；调整供应方调度、批次回调及稀疏加工样板的投料与退款。任务与耗时计数用于显示进度，CPU 保存和恢复完整任务表、库存及 AELIS 循环状态。关闭时仍由 AE2 自己读写任务。 |
+| CPU、进度与存档 | 限定循环任务及投料批次，保留种子、结算返回物、延后任务完成。关闭新的规划后，已有订单继续使用执行与存档恢复支持。 |
 | 缓存 | `performance.pattern_cache` 控制样板输入校验和容器返还物缓存；网络供应方排序后的样板缓存标记修复也受总开关控制。 |
 | 存储、总线与无限供应 | 存储总线候选槽索引、输入输出总线路由提示、复用外部库存访问和跳过无效探测；跟踪挂载元件。无限选项可改变明确标记来源的可取出量、列表和合成模拟。单独加标签或使用大数值不会改变原生 AE2。 |
 | 终端、菜单、控件与绘制 | 数量输入、确认菜单、计划界面与合成树、CPU 状态排序和精确数量/提示；样板筛选、来源提示、组/槽控件、框选及原子剪切粘贴；快捷键、鼠标和绘制事件、ME 物品操作及服务端抽取；无限数量缩写和元件预览。 |
-| 载荷与编解码 | 同步登录/重载设置、计算进度与路径、精确数量及材料，处理图请求与回复、等待补料、样板移动和物品抽取。另有 AE2 自身 `CraftingStatus` 的精确计数与批次读写扩展。**关闭时不注册、不发送或处理本模组载荷，AE2 原生数据包没有额外字节。** |
-| 可选联动 | AdvancedAE 量子 CPU 执行与存档、Data Energistics 虚拟订单、无用之物/ExtendedAE Plus 智能倍增及 Omni/Molecular 批次适配、AE2 Crafting Tree 的数量与控件、ExtendedAE 与 AE2WTLib 终端及无线数量、JEI 菜单和书签、Configured 嵌套配置保存及翻译。关闭时不安装这些补丁或适配器。 |
-| 公开 API | 第三方显式调用 AELIS/旧 MaxFast、附加计划元数据或注册菜单动作，都不能在关闭时让原生 AE2 启用增强。公开 Java 类型、纯数据与元数据查询、配置、翻译和无限元件标签仍存在。详见[关闭时的接口行为](docs/API_INTEGRATION_ZH.md#启动模式与接口调用)。 |
+| 载荷与编解码 | 两种状态使用相同的载荷通道与精确 `CraftingStatus` 编解码；登录和切换时同步实时设置。 |
+| 可选联动 | 安装对应附属时保留桥接。 |
+| 公开 API | 见[实时开关和关闭时的接口行为](docs/API_INTEGRATION_ZH.md#启动模式与接口调用)。 |
 
 ### 其他配置项
 

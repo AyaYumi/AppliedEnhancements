@@ -5,6 +5,7 @@ import appeng.api.networking.storage.IStorageService;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.crafting.inv.NetworkCraftingSimulationState;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.ManualCraftingInventoryLock;
 import java.util.ArrayList;
 import org.spongepowered.asm.mixin.Final;
@@ -26,6 +27,7 @@ public abstract class NetworkCraftingSimulationStateInventoryLockMixin {
             IStorageService storage,
             IActionSource source,
             CallbackInfo callback) {
+        if (!PlannerIntegration.enabled() && com.appliedenhancements.runtime.ExactRequestScope.current() == null) return;
         var infinite = (com.appliedenhancements.storage.InfinitePlanningInventory) this;
         var sentinelKeys = new ArrayList<AEKey>();
         for (var entry : this.list) {

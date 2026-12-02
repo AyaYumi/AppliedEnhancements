@@ -20,10 +20,10 @@ import java.util.function.Consumer;
 /**
  * Public integration point for the Applied Enhancements Lattice Integer Solver.
  *
- * <p>{@code crafting.aelis.enable_automatic_planner} must be enabled at startup,
- * including for explicit API calls. When disabled, every factory returns a planner
- * whose attempts immediately fall back with reason {@code integration_disabled};
- * it never reads the tree, inventory or service index, or invokes callbacks.</p>
+ * <p>Enable AELIS with {@link AelisPlannerControlApi} or the server setting before creating
+ * a planner. While disabled, attempts fall back with {@code integration_disabled} without
+ * reading the tree, inventory or service index or invoking callbacks. Create a new planner
+ * for each calculation; one created while disabled is not reusable after enabling.</p>
  *
  * <p>Create one planner instance per AE2 crafting calculation and reuse it for
  * that calculation's real and simulated attempts. A planner instance is not
@@ -47,10 +47,11 @@ public interface AelisCraftingPlanner {
     static AelisCraftingPlanner createConfigured(
             PauseCheckpoint pauseCheckpoint, ProgressListener progressListener,
             ICraftingService craftingService) {
-        if (!PlannerIntegration.enabled()) return AelisCraftingPlannerImpl.DISABLED;
+        if (!PlannerIntegration.planningEnabled()) return AelisCraftingPlannerImpl.DISABLED;
+        boolean loaded = Config.SPEC.isLoaded();
         return create(
-                Config.AELIS_MAX_NODES.get(),
-                Config.AELIS_COMPILE_BUDGET_MS.get(),
+                loaded ? Config.AELIS_MAX_NODES.get() : Config.AELIS_MAX_NODES.getDefault(),
+                loaded ? Config.AELIS_COMPILE_BUDGET_MS.get() : Config.AELIS_COMPILE_BUDGET_MS.getDefault(),
                 pauseCheckpoint,
                 progressListener,
                 craftingService);
@@ -72,7 +73,7 @@ public interface AelisCraftingPlanner {
             PauseCheckpoint pauseCheckpoint,
             ProgressListener progressListener,
             ICraftingService craftingService) {
-        if (!PlannerIntegration.enabled()) return AelisCraftingPlannerImpl.DISABLED;
+        if (!PlannerIntegration.planningEnabled()) return AelisCraftingPlannerImpl.DISABLED;
         return new AelisCraftingPlannerImpl(
                 Math.max(1, maxNodes),
                 Math.max(1, compileBudgetMillis),
@@ -181,8 +182,10 @@ final class AelisCraftingPlannerImpl implements AelisCraftingPlanner {
             long requestedAmount,
             boolean simulation,
             KeyCounter missingItems) throws InterruptedException {
+        if (!PlannerIntegration.planningEnabled()) return DISABLED_RESULT;
         var submitted = ExactRequestScope.matchingSubmission(root, requestedAmount);
-        try (var scope = CraftingPlannerIntervention.openPlanning();
+        try (var mode = new PlannerIntegration.PlanningScope(true);
+                var scope = CraftingPlannerIntervention.openPlanning();
                 var exact = submitted == null ? null : new ExactRequestScope(submitted.request())) {
             var result = tryExecuteScoped(root, inventory, requestedAmount, simulation, missingItems);
             if (submitted != null && result.applied()) submitted.markApplied();

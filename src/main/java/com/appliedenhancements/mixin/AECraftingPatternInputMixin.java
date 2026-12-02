@@ -32,7 +32,7 @@ public abstract class AECraftingPatternInputMixin {
     @Inject(method = "isValid", at = @At("HEAD"), cancellable = true)
     private void appliedenhancements$reuseValidity(AEKey input, Level level,
             CallbackInfoReturnable<Boolean> callback) {
-        if (!Config.ENABLE_PATTERN_CACHING.get()) {
+        if (!com.appliedenhancements.config.PlannerIntegration.enabled() || !Config.ENABLE_PATTERN_CACHING.get()) {
             appliedenhancements$clearCaches();
             return;
         }
@@ -55,7 +55,7 @@ public abstract class AECraftingPatternInputMixin {
     @Inject(method = "isValid", at = @At("RETURN"))
     private void appliedenhancements$cacheValidity(AEKey input, Level level,
             CallbackInfoReturnable<Boolean> callback) {
-        if (!Config.ENABLE_PATTERN_CACHING.get()) {
+        if (!com.appliedenhancements.config.PlannerIntegration.enabled() || !Config.ENABLE_PATTERN_CACHING.get()) {
             return;
         }
         var next = new PatternValidityCache(input, level, callback.getReturnValue());
@@ -82,7 +82,7 @@ public abstract class AECraftingPatternInputMixin {
     @Inject(method = "getRemainingKey", at = @At("HEAD"), cancellable = true)
     private void appliedenhancements$reuseRemainingKey(AEKey template,
             CallbackInfoReturnable<AEKey> callback) {
-        if (!Config.ENABLE_PATTERN_CACHING.get()) {
+        if (!com.appliedenhancements.config.PlannerIntegration.enabled() || !Config.ENABLE_PATTERN_CACHING.get()) {
             appliedenhancements$clearCaches();
             return;
         }
@@ -104,7 +104,7 @@ public abstract class AECraftingPatternInputMixin {
     @Inject(method = "getRemainingKey", at = @At("RETURN"))
     private void appliedenhancements$cacheRemainingKey(AEKey template,
             CallbackInfoReturnable<AEKey> callback) {
-        if (!Config.ENABLE_PATTERN_CACHING.get()) {
+        if (!com.appliedenhancements.config.PlannerIntegration.enabled() || !Config.ENABLE_PATTERN_CACHING.get()) {
             return;
         }
         var next = new RemainingKeyCache(template, callback.getReturnValue());

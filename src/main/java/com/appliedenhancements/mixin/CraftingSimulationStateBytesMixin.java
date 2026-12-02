@@ -2,6 +2,7 @@ package com.appliedenhancements.mixin;
 
 import appeng.api.stacks.AEKey;
 import appeng.crafting.inv.CraftingSimulationState;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.CraftingByteEstimate;
 import com.appliedenhancements.runtime.ExactCraftingBytes;
 import com.github.appliedenhancements.integration.ae2.AelisCraftingBytesTracker;
@@ -35,13 +36,18 @@ public abstract class CraftingSimulationStateBytesMixin implements AelisCrafting
 
     /** Overrides the inherited interface default, preserving integer operands and fluid fractions. */
     public void addStackBytes(AEKey key, long amount, long multiplier) {
+        if (!PlannerIntegration.planningEnabled()) {
+            ((CraftingSimulationState) (Object) this).addBytes(
+                    (double) amount * multiplier / key.getType().getAmountPerByte() * 8);
+            return;
+        }
         ExactCraftingBytes.addStackBytes((CraftingSimulationState) (Object) this, key,
                 BigInteger.valueOf(amount).multiply(BigInteger.valueOf(multiplier)));
     }
 
     @Inject(method = "addBytes", at = @At("HEAD"))
     private void appliedenhancements$trackNativeBytes(double bytes, CallbackInfo callback) {
-        if (!appliedenhancements$projectingBytes) {
+        if (!appliedenhancements$projectingBytes && PlannerIntegration.planningEnabled()) {
             appliedenhancements$exactBytes = appliedenhancements$exactBytes.add(CraftingByteEstimate.fromDouble(bytes));
         }
     }
@@ -50,6 +56,10 @@ public abstract class CraftingSimulationStateBytesMixin implements AelisCrafting
             target = "Lappeng/crafting/inv/CraftingSimulationState;addBytes(D)V"))
     private void appliedenhancements$mergeExactBytes(CraftingSimulationState parent, double bytes,
             Operation<Void> original) {
+        if (!PlannerIntegration.planningEnabled()) {
+            original.call(parent, bytes);
+            return;
+        }
         ((AelisCraftingBytesTracker) parent).appliedenhancements$addExactBytes(appliedenhancements$exactBytes);
     }
 }

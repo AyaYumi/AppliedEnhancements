@@ -122,7 +122,7 @@ public final class AelisPlanner {
         public Result tryExecute(CraftingTreeNode requestedRoot, CraftingSimulationState inventory,
                 long requestedAmount, boolean simulation, KeyCounter missingItems)
                 throws InterruptedException {
-            if (!PlannerIntegration.enabled()) return DISABLED;
+            if (!PlannerIntegration.planningEnabled()) return DISABLED;
             try (var seeds = new AelisIgnoredSeedScope(inventory)) {
                 var result = tryExecuteWithSeeds(requestedRoot, inventory, requestedAmount, simulation, missingItems);
                 if (result.applied()) seeds.commit();

@@ -362,6 +362,9 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
             long amount,
             CalculationStrategy strategy,
             Operation<Future<ICraftingPlan>> original) {
+        if (!com.appliedenhancements.config.PlannerIntegration.enabled() && appliedenhancements$submittedQuantity == null) {
+            return original.call(craftingService, level, requester, what, amount, strategy);
+        }
         var progress = appliedenhancements$startProgressTask(
                 Config.ENABLE_PROGRESS_DISPLAY.get());
         long submittedAmount = appliedenhancements$submittedQuantity == null ? amount

@@ -3,6 +3,7 @@ package com.appliedenhancements.network;
 import com.appliedenhancements.AppliedEnhancements;
 import com.appliedenhancements.Config;
 import com.appliedenhancements.CraftingOrderMode;
+import com.appliedenhancements.config.PlannerIntegration;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -18,9 +19,9 @@ import org.jetbrains.annotations.ApiStatus;
 public record ServerConfigSyncPayload(
         int craftingOrderModeId,
         boolean progressDisplayEnabled,
-        boolean infiniteStorageLimitBypassEnabled, boolean bigIntegerEnabled) implements CustomPacketPayload {
-    public ServerConfigSyncPayload(CraftingOrderMode mode, boolean progress, boolean infinite) {
-        this(mode.id(), progress, infinite, mode.supportsBigInteger());
+        boolean infiniteStorageLimitBypassEnabled, boolean plannerEnabled) implements CustomPacketPayload {
+    public ServerConfigSyncPayload(CraftingOrderMode mode, boolean progress, boolean infinite, boolean plannerEnabled) {
+        this(mode.id(), progress, infinite, plannerEnabled);
     }
 
     public static final Type<ServerConfigSyncPayload> TYPE =
@@ -31,7 +32,7 @@ public record ServerConfigSyncPayload(
                     ByteBufCodecs.VAR_INT, ServerConfigSyncPayload::craftingOrderModeId,
                     ByteBufCodecs.BOOL, ServerConfigSyncPayload::progressDisplayEnabled,
                     ByteBufCodecs.BOOL, ServerConfigSyncPayload::infiniteStorageLimitBypassEnabled,
-                    ByteBufCodecs.BOOL, ServerConfigSyncPayload::bigIntegerEnabled,
+                    ByteBufCodecs.BOOL, ServerConfigSyncPayload::plannerEnabled,
                     ServerConfigSyncPayload::new);
 
     public ServerConfigSyncPayload {
@@ -46,7 +47,8 @@ public record ServerConfigSyncPayload(
         return new ServerConfigSyncPayload(
                 Config.MAX_CRAFTING_ORDER_AMOUNT.get(),
                 Config.ENABLE_PROGRESS_DISPLAY.get(),
-                Config.ENABLE_INFINITE_STORAGE_LIMIT_BYPASS.get());
+                Config.ENABLE_INFINITE_STORAGE_LIMIT_BYPASS.get(),
+                PlannerIntegration.enabled());
     }
 
     public static void register(PayloadRegistrar registrar) {
@@ -55,12 +57,9 @@ public record ServerConfigSyncPayload(
 
     private static void handle(ServerConfigSyncPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
-            ServerConfigSyncState.accept(
-                    payload.craftingOrderMode(),
-                    payload.progressDisplayEnabled,
-                    payload.infiniteStorageLimitBypassEnabled);
+            ServerConfigSyncState.accept(payload, context.connection().isMemoryConnection());
             ClientCraftingProgressReset.resetIfDisabled(
-                    payload.progressDisplayEnabled,
+                    payload.plannerEnabled && payload.progressDisplayEnabled,
                     context.player().containerMenu);
         });
     }

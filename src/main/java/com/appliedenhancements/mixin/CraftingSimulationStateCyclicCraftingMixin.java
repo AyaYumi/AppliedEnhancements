@@ -258,6 +258,10 @@ public abstract class CraftingSimulationStateCyclicCraftingMixin
     @WrapMethod(method = "applyDiff")
     private void appliedenhancements$transferExactCraftingOnce(
             CraftingSimulationState parent, Operation<Void> original) {
+        if (!com.appliedenhancements.config.PlannerIntegration.planningEnabled()) {
+            original.call(parent);
+            return;
+        }
         var parentTracker = (AelisBigIntegerCraftingTracker) parent;
         parentTracker.appliedenhancements$beginProjectedCraftingTransfer();
         try {
@@ -281,6 +285,10 @@ public abstract class CraftingSimulationStateCyclicCraftingMixin
             target = "Lappeng/crafting/inv/CraftingSimulationState;addCrafting(Lappeng/api/crafting/IPatternDetails;J)V"))
     private void appliedenhancements$projectMergedPatternCount(CraftingSimulationState parent,
             IPatternDetails pattern, long count, Operation<Void> original) {
+        if (!com.appliedenhancements.config.PlannerIntegration.planningEnabled()) {
+            original.call(parent, pattern, count);
+            return;
+        }
         long current = ((CraftingSimulationStateLongSafetyAccessor) parent)
                 .appliedenhancements$getCrafts().getOrDefault(pattern, 0L);
         if ((com.appliedenhancements.Config.ENABLE_AELIS_BIG_INTEGER_PLANNING.get() || com.appliedenhancements.runtime.ExactRequestScope.current() != null)
@@ -296,6 +304,7 @@ public abstract class CraftingSimulationStateCyclicCraftingMixin
     @Inject(method = "applyDiff", at = @At("RETURN"))
     private void appliedenhancements$mergeCyclicCraftingIntoParent(
             CraftingSimulationState parent, CallbackInfo callback) {
+        if (!com.appliedenhancements.config.PlannerIntegration.planningEnabled()) return;
         ((AelisCyclicCraftingTracker) parent)
                 .appliedenhancements$mergeBigIntegerCyclicCraftAmounts(
                         appliedenhancements$getBigIntegerCyclicCraftAmounts());
@@ -310,6 +319,7 @@ public abstract class CraftingSimulationStateCyclicCraftingMixin
             CraftingCalculation calculation,
             long calculatedAmount,
             CallbackInfoReturnable<CraftingPlan> callback) {
+        if (!com.appliedenhancements.config.PlannerIntegration.planningEnabled()) return;
         var tracker = (AelisCyclicCraftingTracker) state;
         if (tracker.appliedenhancements$getCycleExecutionPlan() != null
                 || ((AelisCalculationPathCarrier) state).molecularmanipulator$getCalculationPath() == AelisCalculationPath.AELIS) {

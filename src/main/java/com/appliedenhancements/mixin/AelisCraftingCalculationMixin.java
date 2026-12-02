@@ -16,6 +16,7 @@ import appeng.crafting.inv.CraftingSimulationState;
 import com.appliedenhancements.api.AelisCraftingPlanner;
 import com.appliedenhancements.api.AelisExactCraftingPlanApi;
 import com.appliedenhancements.api.AelisExactRequest;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.CraftingSubmissionScope;
 import com.appliedenhancements.runtime.ExactRequestScope;
 import com.github.appliedenhancements.integration.ae2.CraftingCalculationProgressHandle;
@@ -82,6 +83,8 @@ public abstract class AelisCraftingCalculationMixin {
     @Unique
     private AelisExactRequest appliedenhancements$submittedExactAmount;
     @Unique
+    private boolean appliedenhancements$useAelis;
+    @Unique
     private boolean appliedenhancements$probingExactPartial;
     @Unique
     private boolean appliedenhancements$exactProbeShortage;
@@ -90,8 +93,11 @@ public abstract class AelisCraftingCalculationMixin {
     private void molecularmanipulator$captureRequest(Level level, IGrid grid,
             ICraftingSimulationRequester requester, GenericStack output,
             CalculationStrategy strategy, CallbackInfo callback) {
-        molecularmanipulator$calculationProgress = CraftingSubmissionScope.progress();
         var submitted = CraftingSubmissionScope.request();
+        appliedenhancements$useAelis = PlannerIntegration.enabled() || ExactRequestScope.current() != null
+                || submitted != null && submitted.output().equals(output.what());
+        if (!appliedenhancements$useAelis) return;
+        molecularmanipulator$calculationProgress = CraftingSubmissionScope.progress();
         if (submitted != null && submitted.output().equals(output.what())
                 && submitted.amount().bitLength() > 63
                 && output.amount() == Long.MAX_VALUE) {
@@ -105,6 +111,13 @@ public abstract class AelisCraftingCalculationMixin {
     @WrapMethod(method = "run")
     private ICraftingPlan molecularmanipulator$trackAelisCalculation(
             Operation<ICraftingPlan> original) {
+        try (var mode = new PlannerIntegration.PlanningScope(appliedenhancements$useAelis)) {
+            return appliedenhancements$useAelis ? appliedenhancements$runAelis(original) : original.call();
+        }
+    }
+
+    @Unique
+    private ICraftingPlan appliedenhancements$runAelis(Operation<ICraftingPlan> original) {
         var progress = molecularmanipulator$calculationProgress;
 
         boolean backgroundSlot = false;
@@ -323,7 +336,7 @@ public abstract class AelisCraftingCalculationMixin {
         molecularmanipulator$calculationPath = AelisCalculationPath.AE2_NATIVE;
         var progress = molecularmanipulator$calculationProgress;
 
-        if (containerItems != null) {
+        if (!appliedenhancements$useAelis || containerItems != null) {
             original.call(tree, inventory, requestedAmount, containerItems);
             return;
         }

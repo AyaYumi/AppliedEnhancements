@@ -14,6 +14,7 @@ import com.appliedenhancements.runtime.AelisCycleDispatch;
 import com.appliedenhancements.runtime.AelisCycleExecutionNbt;
 import com.appliedenhancements.runtime.AelisCyclePatternNormalization;
 import com.appliedenhancements.runtime.AelisCyclePhaseAnalysis;
+import com.appliedenhancements.runtime.AelisJobBatchDispatch;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPath;
 import com.github.appliedenhancements.integration.ae2.AelisBigIntegerCraftAmountsCarrier;
 import com.github.appliedenhancements.integration.ae2.AelisBigIntegerCraftingTracker;
@@ -38,11 +39,11 @@ public final class AelisCycleExecutionApi {
     /**
      * Returns the plan to submit and use when creating CPU tasks. Cyclic quantity
      * wrappers are normalized, and metadata is preserved. Ordinary plans are unchanged.
-     * When planner integration is disabled, all plans are returned unchanged.
+     * Disabling new planning does not disable preparation of existing AELIS plans.
      * Reading {@link #getPlan} alone does not normalize the caller's task map.
      */
     public static ICraftingPlan preparePlan(ICraftingPlan plan) {
-        if (!PlannerIntegration.enabled()) return plan;
+        if (!PlannerIntegration.planningEnabled() && !AelisJobBatchDispatch.planned(plan)) return plan;
         Objects.requireNonNull(plan, "plan");
         return requiresCycleAwareCpu(plan) ? copyMetadata(plan, plan) : plan;
     }
@@ -66,12 +67,11 @@ public final class AelisCycleExecutionApi {
     /**
      * Creates a view for one input-extraction attempt, including every extra batch
      * extraction and rollback belonging to that attempt. Null means dispatch is
-     * currently forbidden; a null runtime or disabled integration returns the original inventory.
+     * currently forbidden; a null runtime returns the original inventory.
      * Do not cache this view across runtime advancement or reuse it for another pattern.
      */
     public static @Nullable ICraftingInventory guardInputs(@Nullable AelisCycleRuntimeController runtime,
             AEKey patternDefinition, ICraftingInventory source) {
-        if (!PlannerIntegration.enabled()) return source;
         Objects.requireNonNull(patternDefinition, "patternDefinition");
         Objects.requireNonNull(source, "source");
         return AelisCycleDispatch.inventory(runtime, patternDefinition, source);
@@ -79,13 +79,12 @@ public final class AelisCycleExecutionApi {
 
     /**
      * Counts complete current-step firings from already extracted inputs, without
-     * advancing the runtime. Non-current/ordinary work and disabled integration return zero. Every protected
+     * advancing the runtime. Non-current or ordinary work returns zero. Every protected
      * input must imply the same positive count within the remaining step.
      * Steps without protected inputs require the caller's own actual dispatch count.
      */
     public static long dispatchedCrafts(@Nullable AelisCycleRuntimeController runtime,
             AEKey patternDefinition, KeyCounter[] inputs) {
-        if (!PlannerIntegration.enabled()) return 0;
         Objects.requireNonNull(patternDefinition, "patternDefinition");
         Objects.requireNonNull(inputs, "inputs");
         for (var input : inputs) Objects.requireNonNull(input, "input holder");
@@ -114,7 +113,7 @@ public final class AelisCycleExecutionApi {
         Objects.requireNonNull(plan, "plan");
         if (plan instanceof AelisCycleExecutionPlanCarrier carrier) {
             var cycle = carrier.appliedenhancements$getCycleExecutionPlan();
-            if (cycle != null && cycle.phase() == null && PlannerIntegration.enabled()) {
+            if (cycle != null && cycle.phase() == null && PlannerIntegration.planningEnabled()) {
                 cycle = AelisCyclePhaseAnalysis.prepare(cycle,
                         AelisCyclePatternNormalization.normalize(plan.patternTimes(), cycle));
             }
@@ -138,7 +137,7 @@ public final class AelisCycleExecutionApi {
      * When planner integration is disabled, the original plan is returned unchanged.
      */
     public static ICraftingPlan attachToPlan(CraftingSimulationState state, ICraftingPlan plan) {
-        if (!PlannerIntegration.enabled()) return plan;
+        if (!PlannerIntegration.planningEnabled()) return plan;
         Objects.requireNonNull(state, "state");
         if (!(state instanceof AelisCyclicCraftingTracker tracker)
                 || !(state instanceof AelisBigIntegerCraftingTracker)) return plan;
@@ -163,10 +162,10 @@ public final class AelisCycleExecutionApi {
     /**
      * Copies metadata when replacing a plan without changing its cyclic patterns or firing counts.
      * Use the returned plan, which can wrap a custom {@code target} implementation.
-     * When planner integration is disabled, returns the target untouched without reading the source.
+     * When planning is disabled, only existing AELIS plan metadata is copied.
      */
     public static ICraftingPlan copyMetadata(ICraftingPlan source, ICraftingPlan target) {
-        if (!PlannerIntegration.enabled()) return target;
+        if (!PlannerIntegration.planningEnabled() && !AelisJobBatchDispatch.planned(source)) return target;
         Objects.requireNonNull(source, "source");
         var cycle = getPlan(source).orElse(null);
         var amounts = source instanceof AelisCyclicCraftAmountsCarrier carrier

@@ -6,8 +6,8 @@ Applied Enhancements **1.2.0** 为 Minecraft 1.21.1 / NeoForge 提供 AE2 合成
 存储访问和样板终端增强，支持精确规划、循环 CPU 执行、共享批量投料与材料所有权
 事务，以及样板终端工具。
 
-**默认保留原生 AE2。** 下表中的原版 AE2 增强需要在启动时开启总开关
-`crafting.aelis.enable_automatic_planner = true`，包括缓存优化、终端工具以及附属通过 API 显式调用的增强。
+**AELIS 规划默认关闭。** 管理员可在游戏中用 `/aelis true` 或 `/aelis false` 切换；
+附属可调用 `AelisPlannerControlApi.setEnabled(true)` 启用。
 
 ## 功能
 
@@ -40,17 +40,14 @@ JEI 仍为可选，支持 19.27.0+；JEI 19.70.0.469 自身需要 NeoForge 21.1.
 ExtendedAE、AE2WTLib、AdvancedAE 和其他附属兼容均为可选；内部接口变化后的新版
 仍需实际运行验证。
 
-将 `appliedenhancements-1.2.0.jar` 放入客户端和服务端的 `mods` 目录。两端
-使用相同构建和相同的总开关值，并完整重启。开启端要求本模组载荷协议 `12`，
-关闭端不注册本模组的网络通道；模式不一致时无法连接。
-附属使用独立安装的公开 API，不嵌入本模组。
+客户端和服务端安装相同构建，开关两种状态都使用载荷协议 `13`。
+联机后以服务端实时值为准，客户端无需设置成相同的值。
 
 ## 配置与操作
 
-配置位于各自实例的 `config/appliedenhancements-common.toml`。在已有的 `[crafting.aelis]`
-节中设置 `enable_automatic_planner`。为 `false`（默认）时，本模组不应用任何 Mixin 或访问器，
-也不注册载荷；AE2 使用自身的规划、CPU 存档、存储、界面和网络格式。重载配置不能切换模式。
-**切换为关闭前，先完成或取消正在执行的 AELIS 订单**；本模组不会转换运行中的任务或改写 CPU 数据。
+可在「模组 → Applied Enhancements → 配置」中设置本地默认值，也可修改
+`config/appliedenhancements-common.toml` 的 `[crafting.aelis]`。专用服务端的默认值由服务器文件决定。
+`/aelis` 查询当前状态；命令和 API 不写入配置文件。关闭后新请求使用原生规划，已有 AELIS 订单继续执行。
 
 总开关开启后，进度显示与增强材料预览默认关闭，缓存与存储优化默认开启。
 订单模式只控制数量输入，提交后仍由宿主选择规划器并管理确认流程。详见[配置与影响范围](CONFIGURATION.md#中文)。

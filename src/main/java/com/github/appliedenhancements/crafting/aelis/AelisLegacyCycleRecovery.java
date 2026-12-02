@@ -25,7 +25,7 @@ public final class AelisLegacyCycleRecovery {
 
     public static Recovery prove(Map<IPatternDetails, Long> remaining, KeyCounter inventory,
             GenericStack output, AelisCycleSeedPolicy policy) {
-        if (!PlannerIntegration.enabled()) return null;
+        if (!PlannerIntegration.planningEnabled()) return null;
         if (remaining.keySet().stream().noneMatch(pattern -> SmartDoublingPatternAccess.resolve(pattern) != null)
                 || output == null || output.amount() <= 0) return null;
         var normalized = new LinkedHashMap<IPatternDetails, Long>();

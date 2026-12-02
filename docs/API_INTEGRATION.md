@@ -14,23 +14,23 @@ This guide covers dependency declarations, public APIs, registration, and client
 ## Startup mode and API calls
 
 `crafting.aelis.enable_automatic_planner` in `config/appliedenhancements-common.toml`
-is the startup master switch for **all** Applied Enhancements effects on AE2.
-It defaults to `false`. Set the same value on client and server and restart
-both; a config reload cannot install or remove class patches. Enabled peers
-require the mod's payloads; off peers register none. Mixed modes cannot connect.
-Off, neither AE2 classes nor their packet codecs are patched by this mod. Finish
-or cancel active AELIS jobs **before** switching off: there is no migration that
-converts a running CPU job or rewrites its saved state for native AE2.
+sets the default (`false`). Operators can change the live setting with `/aelis true`
+or `/aelis false`. Addons can call `AelisPlannerControlApi.setEnabled(true)` from
+mod initialization or the logical server thread and query `isEnabled()`.
+This is a process-wide override, not a per-request switch; it does not write the
+file. A later common config reload reapplies the saved value. An override set
+before initial config loading survives that initial load.
 
-The public Java classes remain present. Pure data types, read-only quantity and
-metadata queries, and registration snapshots remain usable. An explicit call,
-interface implementation, tag or registration cannot opt native AE2 back in:
+Both modes keep the same registered hooks and network codec. The server's
+setting is authoritative for remote clients. The switch controls admission of
+new calculations; already admitted calculations and existing AELIS plans, CPU
+jobs and saved cycle state retain the support they need.
 
 | Call in off mode | Contract |
 |---|---|
 | `AelisCraftingPlanner.tryExecute` or legacy `MaxFastCraftingPlanner.tryExecute` | `applied()` is false and `shouldFallback()` is true (diagnostic: `integration_disabled`). No error, branch failure, callback or change to the supplied tree, inventory or missing counter. Continue the host's original planning path. |
 | `AelisExactCraftingService.begin` (either overload) | Throws `IllegalStateException` **synchronously**, before producing a future or starting a job, even for zero or a long-sized amount. For a native request that fits, call AE2's `ICraftingService` yourself; no exact request is silently narrowed. |
-| `AelisCycleExecutionApi.preparePlan`, `attachToPlan`, `attachExecutionMetadata`, `copyMetadata` | Return the supplied plan unchanged (`copyMetadata` returns the target). No wrapper, metadata attachment or native CPU capability is installed. Extraction helpers use the original inventory; native dispatch gets no cycle limits, progress accounting or provider callbacks from this mod. |
+| Plan and cycle helpers | `attachToPlan` and `attachExecutionMetadata` do not attach new metadata. `preparePlan` and `copyMetadata` still preserve existing AELIS metadata; input guards and batch limits still apply to an existing cycle runtime. |
 | Terminal, pattern and item actions | Registrations can still be recorded and listed, but terminal `supports` is false. These integrations do not call resolvers, menu providers or AE2's pattern decoder. Quick Move cannot be enabled and `paste` returns false. `PatternBatchMoveApi.requestMove` sends nothing; `execute` returns a failed `Result` (`Failure.INVALID_MENU`, zero moved). |
 
 The rest of the guide describes **enabled mode** unless noted. See the
@@ -171,7 +171,7 @@ The main integration types are listed below; exact request and metadata types ar
 | Batch movement | Register server handlers during Common Setup; call `requestMove` on the client or `execute` on the server | There is no public result callback or future. Observe authoritative menu updates, or provide your own result protocol |
 | Infinite-cell item tag | Load server data-pack tags and query after tags are available | Minecraft synchronizes item tags. The Java marker interface is a local type capability, not a synchronization mechanism |
 
-Use the same Applied Enhancements build and startup mode on both sides. **Enabled mode requires payload protocol `12`.** It synchronizes feature settings, calculation progress, planner labels, exact material and storage totals, and an on-demand crafting graph of up to 512 material nodes, 2048 edges and 512 KiB. Exact pattern counts, registrations and CPU execution state stay on the server. **Off mode registers no mod channels and leaves AE2's own `CraftingStatus` encoding and traffic unchanged.**
+Use the same Applied Enhancements build on both sides. Both modes require payload protocol `13` and share the AE2 `CraftingStatus` extension. The server synchronizes its live setting on login and after changes. Other payloads carry calculation progress, planner labels, exact material and storage totals, and an on-demand crafting graph of up to 512 material nodes, 2048 edges and 512 KiB. Exact pattern counts, registrations and CPU execution state stay on the server.
 
 Registration APIs expose immutable snapshots but no unregister or replace operation. Do not register again on world load, screen opening, or every connection. Planner callbacks run in the calculation's context, possibly on worker threads; schedule UI or world work onto its owning thread.
 
@@ -187,7 +187,7 @@ Use `AelisCraftingPlanner` for new development. When migrating source, update th
 
 ### Core rules
 
-- Explicit and automatic AELIS planning both require the startup master. A loaded mod or a constructed planner is not evidence that AE2's integration is enabled; handle `shouldFallback()`.
+- Explicit and automatic AELIS planning both require the live switch. A loaded mod or a constructed planner is not evidence that AELIS is enabled; handle `shouldFallback()`.
 - Create one `AelisCraftingPlanner` instance for each AE2 crafting calculation.
 - The same instance may be reused for the real and simulated attempts of that calculation.
 - Planner instances are not thread-safe and must not be shared across calculation roots or parallel threads.
@@ -847,7 +847,7 @@ Custom CPUs must verify their real admission, rollback and cancellation boundari
 
 - [ ] Imports are limited to the stable API packages.
 - [ ] Optional compatibility classes cannot load when Applied Enhancements is absent.
-- [ ] Disabled startup uses native AE2 planning, menus, saves and traffic even when the addon calls the public API. Enabled startup is tested separately with matching client and server settings.
+- [ ] With AELIS off, new native requests use AE2 and explicit planning declines. Enable via the API before submitting an exact request; verify the server synchronizes subsequent switches.
 - [ ] Client APIs are referenced only from client classes and Client Setup.
 - [ ] Registration IDs use the integrating mod's namespace and are unique.
 - [ ] AELIS planner instances are not shared across calculations or threads.

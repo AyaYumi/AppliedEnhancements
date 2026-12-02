@@ -3,7 +3,6 @@ package com.appliedenhancements.integration.jei;
 import com.appliedenhancements.AppliedEnhancements;
 import com.appliedenhancements.client.menu.OptionalJeiItemContextMenu;
 import com.appliedenhancements.client.plan.OptionalPlanBookmarks;
-import com.appliedenhancements.config.PlannerIntegration;
 import mezz.jei.api.IModPlugin;
 import mezz.jei.api.JeiPlugin;
 import mezz.jei.api.runtime.IJeiRuntime;
@@ -24,8 +23,6 @@ public final class AppliedEnhancementsJeiPlugin implements IModPlugin {
 
     @Override
     public void onRuntimeAvailable(IJeiRuntime runtime) {
-        if (!PlannerIntegration.enabled()) return;
-
         handler = new JeiItemContextMenuHandler(runtime);
         OptionalJeiItemContextMenu.install(handler);
         try {

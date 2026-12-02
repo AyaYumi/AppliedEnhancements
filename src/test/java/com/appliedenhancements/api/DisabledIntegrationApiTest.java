@@ -12,10 +12,10 @@ import appeng.crafting.CraftingTreeNode;
 import appeng.crafting.inv.CraftingSimulationState;
 import appeng.crafting.inv.ListCraftingInventory;
 import com.appliedenhancements.api.client.PatternQuickMoveSession;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.AelisCraftingPlanRewrite;
 import com.appliedenhancements.runtime.AelisCycleDispatchScope;
 import com.appliedenhancements.runtime.AelisForcedPlan;
-import com.appliedenhancements.runtime.MolecularBalancedBatchScope;
 import com.appliedenhancements.test.TestAEKey;
 import com.github.appliedenhancements.crafting.aelis.AelisLegacyCycleRecovery;
 import com.github.appliedenhancements.crafting.aelis.AelisPlanner;
@@ -98,15 +98,31 @@ class DisabledIntegrationApiTest {
         }
     }
 
+    @Test void startupApiEnablesRequestsBeforeConfigLoadAndCanTurnThemOffAgain() throws Exception {
+        AelisPlannerControlApi.setEnabled(true);
+        try {
+            PlannerIntegration.applyConfig(false, false);
+            assertTrue(AelisPlannerControlApi.isEnabled());
+            assertThrows(NullPointerException.class, () -> AelisExactCraftingService.begin(null, null, KEY, HUGE));
+            var planner = AelisCraftingPlanner.create(1000, 100, null, null);
+            AelisPlannerControlApi.setEnabled(false);
+            assertEquals("integration_disabled", planner.tryExecute(null, null, 1, false, null).fallbackReason());
+            assertThrows(IllegalStateException.class, () -> AelisExactCraftingService.begin(null, null, KEY, HUGE));
+            PlannerIntegration.applyConfig(true, true);
+            assertTrue(AelisPlannerControlApi.isEnabled());
+        } finally {
+            PlannerIntegration.applyConfig(false, true);
+        }
+    }
+
     @Test void planOperationsPreserveIdentityEvenForForcedOrOutOfRangeQuantities() {
         var missing = new KeyCounter();
         missing.add(KEY, 4);
         var plan = new CraftingPlan(new GenericStack(KEY, 5), 0, true, false,
                 new KeyCounter(), new KeyCounter(), missing, Map.of());
-        var unreadable = untouched(CyclePlan.class);
-        assertSame(unreadable, AelisCycleExecutionApi.preparePlan(unreadable));
+        assertSame(plan, AelisCycleExecutionApi.preparePlan(plan));
         assertSame(plan, AelisCycleExecutionApi.attachToPlan(null, plan));
-        assertSame(plan, AelisCycleExecutionApi.copyMetadata(unreadable, plan));
+        assertSame(plan, AelisCycleExecutionApi.copyMetadata(plan, plan));
         assertSame(plan, AelisExactCraftingPlanApi.attachExecutionMetadata(plan, HUGE, Map.of(), Map.of(KEY, HUGE)));
         assertSame(plan, AelisForcedPlan.prepare(plan));
         assertSame(plan, AelisCraftingPlanRewrite.rewriteOrdinaryPatterns(plan, ignored -> fail("rewrote plan")));
@@ -124,31 +140,26 @@ class DisabledIntegrationApiTest {
         assertSame(cycle, AelisCycleExecutionApi.getPlan(external).orElseThrow());
     }
 
-    @Test void explicitCpuAndProviderHooksLeaveNativeInventoryAndCycleProgressAlone() {
-        var runtime = new AelisCycleRuntimeController(new AelisCycleExecutionPlan(List.of(
-                new AelisCycleExecutionPlan.Step(KEY, 2, Map.of(), Set.of())), Map.of(), Set.of()));
-        var before = runtime.snapshot();
+    @Test void activeCycleStillEnforcesItsBatchLimitAfterDisabling() {
         var stock = new ListCraftingInventory(ignored -> fail("changed inventory"));
-        assertSame(stock, AelisCycleExecutionApi.guardInputs(runtime, KEY, stock));
-        assertEquals(0, AelisCycleExecutionApi.dispatchedCrafts(runtime, KEY, new KeyCounter[0]));
-        var job = new Object();
-        try (var scope = AelisCycleDispatchScope.open(() -> fail("queried runtime supplier"), job, stock)) {
-            assertFalse(AelisCycleDispatchScope.usesStandardWorkLoop(job, stock));
-            for (var batch : List.of(AelisBatchExecutionContext.acquire(runtime, KEY, stock),
-                    AelisBatchExecutionContext.acquire(KEY, stock))) {
-                assertSame(stock, batch.inventory());
-                assertFalse(batch.hasCycleProtection());
-                assertEquals(Long.MAX_VALUE, batch.maximumCrafts());
-                try (var attempt = batch.beginDispatch(new KeyCounter[0], 20)) { attempt.accepted(); }
+        var runtime = new AelisCycleRuntimeController(new AelisCycleExecutionPlan(List.of(
+                new AelisCycleExecutionPlan.Step(KEY, 2, Map.of(KEY, 3L), Set.of())), Map.of(), Set.of(KEY)));
+        AelisPlannerControlApi.setEnabled(true);
+        try (var scope = AelisCycleDispatchScope.open(runtime)) {
+            AelisPlannerControlApi.setEnabled(false);
+            var batch = AelisBatchExecutionContext.acquire(KEY, stock);
+            assertTrue(batch.hasCycleProtection());
+            assertEquals(2, batch.maximumCrafts());
+            assertThrows(IllegalStateException.class, () -> batch.beginDispatch(new KeyCounter[0], 3));
+            var input = new KeyCounter();
+            input.add(KEY, 3);
+            try (var dispatch = batch.beginDispatch(new KeyCounter[]{input}, 1)) {
+                dispatch.accepted();
             }
+            assertEquals(1, runtime.remainingCrafts());
+        } finally {
+            PlannerIntegration.applyConfig(false, true);
         }
-        try (var dispatch = AelisBatchExecutionContext.beginProviderDispatch(runtime, KEY, new KeyCounter[0])) {
-            dispatch.accepted();
-        }
-        try (var scope = new MolecularBalancedBatchScope()) {
-            scope.beginIfNeeded(untouched(MolecularBalancedBatchProvider.class), new KeyCounter[0]);
-        }
-        assertEquals(before, runtime.snapshot());
     }
 
     @Test void neitherMenuExtensionsNorRegisteredHandlersCanMovePatternsOrSendRequests() throws Exception {

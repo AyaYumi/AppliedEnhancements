@@ -70,6 +70,10 @@ public abstract class InfiniteCraftingSimulationMixin implements InfinitePlannin
     @WrapMethod(method = "applyDiff")
     private void appliedenhancements$mergeInfiniteRequirements(CraftingSimulationState parent,
             Operation<Void> original) {
+        if (appliedenhancements$infiniteUsed.isEmpty()) {
+            original.call(parent);
+            return;
+        }
         // Infinite stock has no finite cache delta. Transfer its exact consumption separately,
         // so AE2's long addition never overflows and abandoned child branches remain isolated.
         Map<AEKey, Long> saved = new HashMap<>();

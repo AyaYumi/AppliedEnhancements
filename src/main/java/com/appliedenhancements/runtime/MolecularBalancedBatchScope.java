@@ -24,7 +24,7 @@ public final class MolecularBalancedBatchScope implements AutoCloseable {
     }
 
     public void beginIfNeeded(Object provider, KeyCounter[] firstInputs) {
-        if (!PlannerIntegration.enabled()) return;
+        if (!PlannerIntegration.enabled() && AelisCycleDispatchScope.currentRuntime() == null) return;
         if (closed) {
             throw new IllegalStateException("Batch scope is already closed");
         }

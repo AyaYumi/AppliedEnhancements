@@ -9,7 +9,6 @@ import com.appliedenhancements.api.AelisCycleExecutionPlan;
 import appeng.crafting.execution.CraftingCpuHelper;
 import appeng.crafting.inv.ListCraftingInventory;
 import com.appliedenhancements.api.AelisCycleRuntimeController;
-import com.appliedenhancements.config.PlannerIntegration;
 import java.util.ArrayList;
 import java.util.Set;
 import net.minecraft.world.level.Level;
@@ -72,7 +71,6 @@ public final class NativeCycleInputBudget {
     /** When alternative costs cannot prove a quota, give the executor only one legal set of inputs. */
     public static ListCraftingInventory allocateOne(AelisCycleRuntimeController runtime, AEKey definition,
             IPatternDetails pattern, ListCraftingInventory source, Level level) {
-        if (!PlannerIntegration.enabled()) return null;
         var guarded = AelisCycleDispatch.inventory(runtime, definition, source);
         if (guarded == null) return null;
         var inputs = CraftingCpuHelper.extractPatternInputs(pattern, guarded, level, new KeyCounter(), new KeyCounter());
@@ -99,7 +97,6 @@ public final class NativeCycleInputBudget {
     }
 
     public static void returnUnused(ListCraftingInventory allocation, ListCraftingInventory source) {
-        if (!PlannerIntegration.enabled()) return;
         for (var entry : allocation.list) {
             source.insert(entry.getKey(), entry.getLongValue(), Actionable.MODULATE);
         }

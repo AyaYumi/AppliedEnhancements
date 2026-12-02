@@ -29,6 +29,7 @@ import com.appliedenhancements.runtime.MolecularBalancedBatchScope;
 import com.appliedenhancements.api.AelisCycleExecutionApi;
 import com.appliedenhancements.api.AelisBatchExecutionContext;
 import com.appliedenhancements.api.AelisCycleRuntimeController;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.AelisCycleDispatchScope;
 import com.appliedenhancements.runtime.AelisCycleRuntimePreparation;
 import com.appliedenhancements.runtime.AelisJobBatchDispatch;
@@ -145,6 +146,9 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
     private int appliedenhancements$withBalancedBatchScope(int maxPatterns,
             CraftingService craftingService, IEnergyService energyService, Level level,
             Operation<Integer> original) {
+        if (!appliedenhancements$useEnhancedDispatch()) {
+            return original.call(maxPatterns, craftingService, energyService, level);
+        }
         if (appliedenhancements$batchBlocksDispatch()) return 0;
         if (appliedenhancements$cycleRuntime == null) {
             return appliedenhancements$runDispatch(level, original, maxPatterns, craftingService, energyService, level);
@@ -168,6 +172,12 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
             return original.call(arguments);
         }
         return appliedenhancements$runDispatch(level, original, arguments);
+    }
+
+    @Unique
+    private boolean appliedenhancements$useEnhancedDispatch() {
+        return appliedenhancements$cycleRuntime != null || appliedenhancements$aelisJob != null
+                || PlannerIntegration.enabled();
     }
 
     @Unique
@@ -268,6 +278,7 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
             @Local(ordinal = 0) KeyCounter expectedOutputs,
             @Local(ordinal = 1) KeyCounter expectedContainers,
             @Share("earlyReturns") LocalRef<KeyCounter> earlyReturns) {
+        if (!appliedenhancements$useEnhancedDispatch()) return original.call(provider, details, inputHolder);
         var scopes = APPLIEDENHANCEMENTS_BATCH_SCOPES.get();
         if (!scopes.isEmpty()) {
             scopes.peek().beginIfNeeded(provider, inputHolder);
@@ -340,6 +351,9 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
             @Local(argsOnly = true) int maxPatterns, @Local(ordinal = 1) LocalIntRef pushed,
             @Local Map.Entry<IPatternDetails, ?> task, @Local(ordinal = 0) Iterator<?> tasks,
             @Share("aelisBatchStop") LocalBooleanRef stop) {
+        if (!appliedenhancements$useEnhancedDispatch()) {
+            return original.call(details, sourceInventory, level, expectedOutputs, expectedContainerItems);
+        }
         // Run inside AE2's real task loop, not at executeCrafting HEAD: specialized dispatchers
         // can finish or narrow this pass first. The loop entry may itself be a detached cycle quota.
         var batch = appliedenhancements$aelisJob;

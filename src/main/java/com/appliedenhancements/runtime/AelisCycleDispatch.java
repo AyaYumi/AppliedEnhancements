@@ -6,7 +6,6 @@ import appeng.api.stacks.KeyCounter;
 import appeng.crafting.inv.ICraftingInventory;
 import com.appliedenhancements.api.AelisCycleExecutionPlan;
 import com.appliedenhancements.api.AelisCycleRuntimeController;
-import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.util.SaturatingLongMath;
 import java.util.HashMap;
 import java.util.Map;
@@ -20,9 +19,7 @@ public final class AelisCycleDispatch {
 
     public static ICraftingInventory inventory(AelisCycleRuntimeController runtime,
             AEKey patternDefinition, ICraftingInventory source) {
-        if (!PlannerIntegration.enabled() || runtime == null) {
-            return source;
-        }
+        if (runtime == null) return source;
         if (!runtime.canDispatch(patternDefinition, Set.of())) {
             return null;
         }

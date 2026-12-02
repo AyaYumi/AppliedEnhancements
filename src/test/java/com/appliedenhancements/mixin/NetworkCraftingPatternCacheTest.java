@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -28,6 +29,7 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
+@Tag("integration-enabled")
 class NetworkCraftingPatternCacheTest {
     private static final String PROVIDERS = "appeng.me.service.helpers.NetworkCraftingProviders";
     private static final String PATTERNS = PROVIDERS + "$PatternsForKey";

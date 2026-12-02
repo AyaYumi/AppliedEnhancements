@@ -10,9 +10,9 @@ Applied Enhancements **1.2.0** enhances AE2 crafting, storage access and pattern
 terminals for Minecraft 1.21.1 / NeoForge. It provides exact planning, cycle-aware
 CPU execution, shared batch extraction/ownership transactions and terminal tools.
 
-**AE2 stays native by default.** The AE2 patches in the table require the startup
-master switch `crafting.aelis.enable_automatic_planner = true`, including cache
-optimizations, terminal tools and integrations called explicitly by an addon.
+**AELIS planning is off by default.** Toggle it while playing with `/aelis true`
+or `/aelis false` (operator permission), or enable it from a mod via
+`AelisPlannerControlApi.setEnabled(true)`.
 
 ## Features
 
@@ -46,20 +46,17 @@ JEI 19.70.0.469 itself requires NeoForge 21.1.238+. ExtendedAE, AE2WTLib,
 AdvancedAE, Data Energistics and other integrations remain optional. New addon
 versions need runtime verification when they change internal hooks.
 
-Install `appliedenhancements-1.2.0.jar` in the `mods` directory on both the
-client and server. Use the same master-switch setting and restart both.
-Enabled peers require mod payload protocol `12`; off peers register no mod
-channels, so mixed modes cannot connect. Addons use the separate public API;
-this mod is not embedded in their JARs.
+Install the same build on both the client and server. Both modes use payload
+protocol `13`; the server synchronizes its live setting to connected clients.
+The client does not need a matching local setting.
 
 ## Configuration and use
 
-Edit `[crafting.aelis]` in each instance's `config/appliedenhancements-common.toml`.
-With `enable_automatic_planner = false` (the default), this mod applies no
-Mixins or accessors and registers no payloads: AE2 uses its own planning, CPU
-saves, storage, screens and wire format. Config reload cannot switch modes.
-**Finish or cancel active AELIS jobs before turning it off**; the switch does
-not convert running jobs or rewrite CPU data.
+Set the default under `[crafting.aelis]` in `config/appliedenhancements-common.toml`
+or edit it through **Mods → Applied Enhancements → Config**. On a dedicated
+server, edit the server's file to persist the default. `/aelis` reports the
+live setting; command and API overrides do not edit the file. Switching off
+routes new requests to native planning without stopping existing AELIS jobs.
 
 Once the master is on, progress display and enhanced material preview default
 off, while cache/storage optimizations default on. The order mode changes input
