@@ -85,7 +85,8 @@ final class GiantTntBlock extends BaseEntityBlock {
                     ? ItemInteractionResult.SKIP_DEFAULT_BLOCK_INTERACTION
                     : ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
         }
-        if (level instanceof ServerLevel server && prime(server, pos, state, player)) {
+        if (player instanceof ServerPlayer serverPlayer && level instanceof ServerLevel server
+                && prime(server, pos, state, serverPlayer)) {
             stack.hurtAndBreak(1, player, LivingEntity.getSlotForHand(hand));
             player.awardStat(Stats.ITEM_USED.get(Items.FLINT_AND_STEEL));
         }
@@ -126,11 +127,12 @@ final class GiantTntBlock extends BaseEntityBlock {
         }
     }
 
-    private static boolean prime(ServerLevel level, BlockPos pos, BlockState state, @Nullable Player igniter) {
+    private static boolean prime(ServerLevel level, BlockPos pos, BlockState state, @Nullable ServerPlayer igniter) {
         if (state.getValue(PRIMED) || !(level.getBlockEntity(pos) instanceof GiantTntBlockEntity bomb)) {
             return false;
         }
-        if (!bomb.isConfigured()) {
+        var configurator = bomb.configurator();
+        if (configurator == null) {
             if (igniter != null) {
                 igniter.displayClientMessage(GiantTnt.CONFIGURE_FIRST, true);
             } else {
@@ -142,7 +144,12 @@ final class GiantTntBlock extends BaseEntityBlock {
             }
             return false;
         }
-        bomb.lightFuse();
+        var actor = level.getServer().getPlayerList().getPlayer(igniter != null ? igniter.getUUID() : configurator);
+        if (actor == null || igniter != null && actor != igniter
+                || !GiantTntBlast.mayBreak(level, pos, state, actor) || bomb.isRemoved()) {
+            return false;
+        }
+        bomb.lightFuse(actor.getUUID());
         level.setBlock(pos, state.setValue(PRIMED, true), UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE);
         level.playSound(null, pos, SoundEvents.TNT_PRIMED, SoundSource.BLOCKS, 1, 1);
         return true;

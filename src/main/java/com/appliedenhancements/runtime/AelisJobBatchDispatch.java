@@ -2,11 +2,14 @@ package com.appliedenhancements.runtime;
 
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.crafting.ICraftingPlan;
+import appeng.api.networking.crafting.ICraftingCPU;
 import appeng.api.networking.crafting.ICraftingProvider;
 import appeng.api.networking.energy.IEnergyService;
 import appeng.api.stacks.KeyCounter;
 import appeng.crafting.inv.ICraftingInventory;
 import com.appliedenhancements.api.AelisCpuBatchExecutor;
+import com.appliedenhancements.api.AelisCpuExecutionOwner;
+import com.appliedenhancements.api.AelisCpuExecutionApi;
 import com.appliedenhancements.api.AelisCycleRuntimeController;
 import com.appliedenhancements.api.AelisExactCraftingCpu;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPath;
@@ -34,8 +37,14 @@ public final class AelisJobBatchDispatch {
 
     public static boolean available() { return NeoEcoParallelBatch.api() != null; }
 
+    /** Includes ownership declared by the CPU wrapper itself. */
+    public static boolean externallyOwned(ICraftingCPU cpu, Object logic) {
+        return AelisCpuExecutionApi.ownsExecution(cpu) || externallyOwned(logic);
+    }
+
     /** An independent exact ledger cannot be debited through the host's projected long task map. */
     public static boolean externallyOwned(Object logic) {
+        if (logic instanceof AelisCpuExecutionOwner owner && owner.aelis$ownsExecution()) return true;
         if (logic instanceof AelisExactCraftingCpu exact && exact.aelis$getRemainingOutput() != null) return true;
         try {
             return Owners.OMNI != null && Owners.OMNI.type().parameterType(0).isInstance(logic)

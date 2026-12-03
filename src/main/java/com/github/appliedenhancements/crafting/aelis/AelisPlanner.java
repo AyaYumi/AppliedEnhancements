@@ -2848,16 +2848,6 @@ public final class AelisPlanner {
             PauseCheckpoint pauseCheckpoint,
             boolean simulationFirstCandidate)
             throws InterruptedException {
-        var usedNodes = new boolean[graph.nodes.size()];
-        var states = new byte[graph.nodes.size()];
-        var liveTerminalNodes = new boolean[graph.nodes.size()];
-        var reusableKeys = new LinkedHashMap<AEKey, Boolean>();
-        var consumableTemplates =
-                new IdentityHashMap<GraphConsumableInput, List<InputTemplate>>();
-        var templateKeys = new LinkedHashMap<AEKey, Boolean>();
-        var validatedReusableInputs =
-                new IdentityHashMap<GraphReusableInput, Boolean>();
-
         if (!validateSparseRootTemplates(
                 graph.nodes.get(nodeIndex), inventory,
                 requestInput, pauseCheckpoint)) {
@@ -2872,6 +2862,15 @@ public final class AelisPlanner {
         } catch (RuntimeException exception) {
             return null;
         }
+        var usedNodes = new boolean[graph.nodes.size()];
+        var states = new byte[graph.nodes.size()];
+        var liveTerminalNodes = new boolean[graph.nodes.size()];
+        var reusableKeys = new LinkedHashMap<AEKey, Boolean>();
+        var consumableTemplates =
+                new IdentityHashMap<GraphConsumableInput, List<InputTemplate>>();
+        var templateKeys = new LinkedHashMap<AEKey, Boolean>();
+        var validatedReusableInputs =
+                new IdentityHashMap<GraphReusableInput, Boolean>();
         if (!collectSparseCapacitySubgraph(
                         graph, nodeIndex, rootOccurrence, inventory,
                         usedNodes, states, liveTerminalNodes,
@@ -7734,6 +7733,7 @@ public final class AelisPlanner {
         private final boolean hasReusableInputs;
         private final boolean hasSecondaryOutputs;
         private final boolean hasFixedRemainders;
+        private final AelisExecutionPolicy.Scope scope;
         private final ICraftingService craftingService;
         private final List<LocalCyclicRegion> cyclicRegions;
         // Owned by one calculation session. Inventory and live pattern checks are never cached.
@@ -7774,6 +7774,9 @@ public final class AelisPlanner {
                             && input.consumableInput.remainderKey != null)
                             || node.compiledCandidates.stream()
                                     .anyMatch(CompiledCandidate::hasFixedRemainders)));
+            this.scope = AelisExecutionPolicy.select(
+                    contextSensitive || hasSecondaryOutputs || hasFixedRemainders,
+                    hasLocalBoundaries(), hasSubstituteInputs, hasReusableInputs);
             this.craftingService = craftingService;
             this.cyclicRegions = List.copyOf(cyclicRegions);
         }
@@ -7807,10 +7810,7 @@ public final class AelisPlanner {
         }
 
         private AelisExecutionPolicy.Scope executionScope() {
-            return AelisExecutionPolicy.select(
-                    contextSensitive || hasSecondaryOutputs || hasFixedRemainders,
-                    hasLocalBoundaries(),
-                    hasSubstituteInputs, hasReusableInputs);
+            return scope;
         }
 
         private boolean hasOrderedChoices() {

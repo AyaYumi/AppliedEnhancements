@@ -12,6 +12,7 @@ import appeng.me.InWorldGridNode;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
 import appeng.me.service.CraftingService;
 import com.appliedenhancements.api.AelisExactCraftingPlanApi;
+import com.appliedenhancements.api.AelisCpuExecutionApi;
 import com.google.common.collect.ImmutableSet;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -44,7 +45,7 @@ public final class AelisGridOrders {
         if (target instanceof CraftingCPUCluster c && AelisManagedCpu.managed(c)) return CraftingSubmitResult.CPU_BUSY;
         if (plan.simulation() || !AelisJobBatchDispatch.planned(plan) || plan.patternTimes().isEmpty()) return null;
         // Do not downcast arbitrary exact quantities into a second, long-sized task ledger.
-        if (target != null && integrated(target) || target == null && physical().stream().allMatch(AelisGridOrders::integrated)
+        if (target != null && integrated(target)
                 || AelisExactCraftingPlanApi.executionRequirement(plan).requiresExactExecution()) return null;
         var pivot = grid.getPivot();
         if (pivot == null) return CraftingSubmitResult.CPU_OFFLINE;
@@ -88,8 +89,10 @@ public final class AelisGridOrders {
     }
 
     private static boolean integrated(ICraftingCPU cpu) {
-        return cpu instanceof CraftingCPUCluster c && !AelisJobBatchDispatch.externallyOwned(c.craftingLogic)
-                && c.craftingLogic.getClass() == appeng.crafting.execution.CraftingCpuLogic.class;
+        return AelisCpuExecutionApi.ownsExecution(cpu)
+                || cpu instanceof CraftingCPUCluster c
+                        && (AelisJobBatchDispatch.externallyOwned(c.craftingLogic)
+                                || c.craftingLogic.getClass() == appeng.crafting.execution.CraftingCpuLogic.class);
     }
 
     private AelisOrderStore store() {
@@ -148,6 +151,11 @@ public final class AelisGridOrders {
                 replacements.remove(a.host, a.worker); active.remove(a);
             } else clusters.add(a.worker);
         }
+        recovery.values().removeIf(lease -> {
+            if (ledger.contains(lease.ticket)) return false;
+            lease.release();
+            return true;
+        });
         if (!ledger.hasColdOrders()) { recovery.clear(); return; }
         for (var host : cpus) {
             var ticket = AelisCpuLease.ticketOf(host);
@@ -186,6 +194,8 @@ public final class AelisGridOrders {
     }
     private void checkpoint(Active order, Set<CraftingCPUCluster> clusters) {
         store.detach(order.lease.ticket, order.lease.save());
+        // Keep the original requester while this grid lives so recovery or an operator refund can release it.
+        recovery.put(order.lease.ticket, order.lease);
         if (order.worker.craftingLogic.getLastLink() instanceof appeng.crafting.CraftingLink link) link.setNexus(null);
         clusters.remove(order.worker);
     }

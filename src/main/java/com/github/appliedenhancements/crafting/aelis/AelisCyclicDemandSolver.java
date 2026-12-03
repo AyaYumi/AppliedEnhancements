@@ -8,12 +8,14 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * Bounded integer demand solver for finite cyclic crafting graphs.
@@ -21,8 +23,9 @@ import java.util.Set;
  * <p>Edges point from a pattern output to its inputs. Tarjan condensation
  * turns the graph into a DAG. Each component is solved after all predecessor
  * demand has arrived. Candidate variants are visited lazily in their supplied
- * order; a complete selection uses monotone integer balance iteration and a
- * compressed firing simulation to prove startup feasibility.</p>
+ * order; a complete selection uses topological propagation when acyclic or
+ * monotone integer balance iteration otherwise, followed by a compressed
+ * firing simulation to prove startup feasibility.</p>
  */
 final class AelisCyclicDemandSolver<K, V> {
     private static final BigInteger ZERO = BigInteger.ZERO;
@@ -76,6 +79,7 @@ final class AelisCyclicDemandSolver<K, V> {
         CANCELLED,
         NO_PRODUCER,
         NO_INTEGER_SOLUTION,
+        BALANCE_UPDATE_LIMIT,
         LONG_RANGE_OVERFLOW
     }
 
@@ -213,6 +217,7 @@ final class AelisCyclicDemandSolver<K, V> {
     private final Model<K, V> model;
     private final Limits limits;
     private long exploredStates;
+    private boolean reachedBalanceUpdateLimit;
     private Failure stoppedBy = Failure.NONE;
 
     private AelisCyclicDemandSolver(Model<K, V> model, Limits limits) {
@@ -291,8 +296,9 @@ final class AelisCyclicDemandSolver<K, V> {
             ComponentPlan<K, V> componentPlan = solveComponent(
                     component, available, demands);
             if (componentPlan == null) {
-                return failed(stoppedBy == Failure.NONE
-                        ? Failure.NO_INTEGER_SOLUTION : stoppedBy);
+                if (stoppedBy != Failure.NONE) return failed(stoppedBy);
+                return failed(reachedBalanceUpdateLimit
+                        ? Failure.BALANCE_UPDATE_LIMIT : Failure.NO_INTEGER_SOLUTION);
             }
             mergePositive(firings, componentPlan.firings);
             missing.putAll(componentPlan.missing);
@@ -328,55 +334,73 @@ final class AelisCyclicDemandSolver<K, V> {
 
     private ComponentPlan<K, V> solveComponent(List<K> component,
             Map<K, BigInteger> available, Map<K, BigInteger> accumulatedDemands) throws InterruptedException {
-        var choices = new ArrayList<List<Variant<K, V>>>(component.size());
-        for (K key : component) {
+        reachedBalanceUpdateLimit = false;
+        int size = component.size();
+        var choices = new ArrayList<List<Variant<K, V>>>(size);
+        var initialRequired = new BigInteger[size];
+        for (int index = 0; index < size; index++) {
             checkInterrupted();
+            K key = component.get(index);
+            initialRequired[index] = value(accumulatedDemands, key).subtract(value(available, key));
             List<Variant<K, V>> variants = model.variants.getOrDefault(key, List.of());
-            if (variants.isEmpty()) {
-                BigInteger demand = value(accumulatedDemands, key);
-                if (demand.compareTo(value(available, key)) > 0) {
-                    stoppedBy = Failure.NO_PRODUCER;
-                    return null;
-                }
-                choices.add(List.of());
-            } else {
-                choices.add(variants);
+            if (variants.isEmpty() && initialRequired[index].signum() > 0) {
+                stoppedBy = Failure.NO_PRODUCER;
+                return null;
             }
+            choices.add(variants);
+        }
+        var indexes = indexKeys(component);
+        var indexedVariants = new ArrayList<IdentityHashMap<Variant<K, V>, IndexedVariant>>(size);
+        for (int index = 0; index < size; index++) {
+            indexedVariants.add(new IdentityHashMap<>());
         }
         @SuppressWarnings("unchecked")
-        Variant<K, V>[] selected = (Variant<K, V>[]) new Variant<?, ?>[component.size()];
-        return searchSelections(
-                component, choices, selected, 0,
-                available, accumulatedDemands);
+        Variant<K, V>[] selected = (Variant<K, V>[]) new Variant<?, ?>[size];
+        return searchSelections(component, choices, selected, new IndexedVariant[size], 0,
+                available, accumulatedDemands, initialRequired, indexes, indexedVariants);
     }
 
     private ComponentPlan<K, V> searchSelections(
             List<K> component,
             List<List<Variant<K, V>>> choices,
             Variant<K, V>[] selected,
+            IndexedVariant[] indexedSelection,
             int index,
             Map<K, BigInteger> available,
-            Map<K, BigInteger> accumulatedDemands) throws InterruptedException {
+            Map<K, BigInteger> accumulatedDemands,
+            BigInteger[] initialRequired,
+            Map<K, Integer> indexes,
+            List<IdentityHashMap<Variant<K, V>, IndexedVariant>> indexedVariants) throws InterruptedException {
         if (!checkpoint()) {
             return null;
         }
         if (index == selected.length) {
-            return solveSelection(component, selected, available, accumulatedDemands);
+            return solveSelection(component, selected, indexedSelection, available, accumulatedDemands,
+                    initialRequired, indexes);
         }
         if (choices.get(index).isEmpty()) {
-            selected[index] = null;
-            return searchSelections(
-                    component, choices, selected, index + 1,
-                    available, accumulatedDemands);
+            return searchSelections(component, choices, selected, indexedSelection, index + 1,
+                    available, accumulatedDemands, initialRequired, indexes, indexedVariants);
         }
+        var cache = indexedVariants.get(index);
         for (Variant<K, V> variant : choices.get(index)) {
             if (!checkpoint()) {
                 return null;
             }
+            var indexed = cache.get(variant);
+            if (indexed == null) {
+                indexed = indexVariant(variant, index, indexes);
+                cache.put(variant, indexed);
+            }
+            // Other choices can add consumption, but cannot supply this key.
+            // Existing stock already cannot meet demand, even before those inputs.
+            if (initialRequired[index].signum() > 0 && indexed.effectiveOutput.signum() <= 0) {
+                continue;
+            }
             selected[index] = variant;
-            ComponentPlan<K, V> result = searchSelections(
-                    component, choices, selected, index + 1,
-                    available, accumulatedDemands);
+            indexedSelection[index] = indexed;
+            ComponentPlan<K, V> result = searchSelections(component, choices, selected, indexedSelection,
+                    index + 1, available, accumulatedDemands, initialRequired, indexes, indexedVariants);
             if (result != null) {
                 return result;
             }
@@ -384,81 +408,59 @@ final class AelisCyclicDemandSolver<K, V> {
                 return null;
             }
         }
-        selected[index] = null;
         return null;
     }
 
     private ComponentPlan<K, V> solveSelection(
-            List<K> component, Variant<K, V>[] selected,
-            Map<K, BigInteger> available,
-            Map<K, BigInteger> accumulatedDemands) throws InterruptedException {
+            List<K> component, Variant<K, V>[] selected, IndexedVariant[] indexedSelection,
+            Map<K, BigInteger> available, Map<K, BigInteger> accumulatedDemands,
+            BigInteger[] initialRequired, Map<K, Integer> indexes) throws InterruptedException {
         int size = component.size();
-        var indexes = indexKeys(component);
         var firings = new BigInteger[size];
         java.util.Arrays.fill(firings, ZERO);
 
-        // required[i] is maintained incrementally when another firing count grows.
-        // Self-consumption is already subtracted from effectiveOutput[i].
-        var required = new BigInteger[size];
+        // Self-consumption is already subtracted from effectiveOutput.
+        var required = initialRequired.clone();
         var effectiveOutput = new BigInteger[size];
         var consumers = new ArrayList<List<DemandEdge>>(size);
-        var pending = new ArrayDeque<Integer>();
-        var queued = new boolean[size];
+        var internalInputs = new ArrayList<List<DemandEdge>>(size);
+        boolean checkAcyclic = size > 1;
         for (int index = 0; index < size; index++) {
             checkInterrupted();
-            K key = component.get(index);
-            required[index] = value(accumulatedDemands, key).subtract(value(available, key));
-            consumers.add(new ArrayList<>());
-            Variant<K, V> variant = selected[index];
-            if (variant == null) continue;
-            effectiveOutput[index] = variant.outputAmount;
-            for (Input<K> input : variant.inputs) {
-                checkInterrupted();
-                Integer target = indexes.get(input.key);
-                if (target == null) continue;
-                if (target == index) {
-                    effectiveOutput[index] = effectiveOutput[index].subtract(input.amount);
-                } else {
-                    consumers.get(index).add(new DemandEdge(target, input.amount));
-                }
+            var indexed = indexedSelection[index];
+            if (indexed == null) {
+                consumers.add(List.of());
+                internalInputs.add(List.of());
+                continue;
             }
-            pending.addLast(index);
-            queued[index] = true;
+            effectiveOutput[index] = indexed.effectiveOutput;
+            consumers.add(indexed.consumers);
+            internalInputs.add(indexed.internalInputs);
+            if (!indexed.effectiveOutput.equals(selected[index].outputAmount)) {
+                checkAcyclic = false;
+            }
         }
-        long updates = 0;
-        long updateLimit = Math.max(256L, (long) size * 256L) * size;
-        while (!pending.isEmpty()) {
-            if (!checkpoint()) {
-                return null;
-            }
-            if (++updates > updateLimit) {
-                return null;
-            }
-            int outputIndex = pending.removeFirst();
-            queued[outputIndex] = false;
-            if (required[outputIndex].signum() <= 0) continue;
-            if (effectiveOutput[outputIndex].signum() <= 0) return null;
-            BigInteger needed = ceilDivide(required[outputIndex], effectiveOutput[outputIndex]);
-            if (needed.compareTo(firings[outputIndex]) <= 0) continue;
-            if (!limits.exactAmounts && needed.compareTo(LONG_MAX) > 0) {
-                stoppedBy = Failure.LONG_RANGE_OVERFLOW;
-                return null;
-            }
-            BigInteger delta = needed.subtract(firings[outputIndex]);
-            firings[outputIndex] = needed;
-            for (DemandEdge edge : consumers.get(outputIndex)) {
-                checkInterrupted();
-                int target = edge.keyIndex;
-                required[target] = required[target].add(edge.amount.multiply(delta));
-                if (selected[target] != null && !queued[target]) {
-                    pending.addLast(target);
-                    queued[target] = true;
+        int[] order = checkAcyclic ? selectionTopologicalOrder(consumers) : null;
+        if (order != null) {
+            for (int index : order) {
+                if (effectiveOutput[index] == null) continue;
+                if (!checkpoint()) return null;
+                if (required[index].signum() <= 0) continue;
+                BigInteger needed = ceilDivide(required[index], effectiveOutput[index]);
+                if (!checkFiringRange(needed)) return null;
+                firings[index] = needed;
+                for (DemandEdge edge : consumers.get(index)) {
+                    checkInterrupted();
+                    int target = edge.keyIndex;
+                    required[target] = required[target].add(edge.amount.multiply(needed));
                 }
             }
+        } else if (!propagateCyclicDemand(required, effectiveOutput, consumers, firings)) {
+            return null;
         }
 
-        // The worklist is drained. Net production minus required is the surplus after
-        // delivery; the schedule starts/ends before any downstream delivery takes place.
+        // Net production minus required is the surplus after delivery. The
+        // schedule starts and ends before any downstream delivery takes place.
         BigInteger[] endStock = required;
         for (int i = 0; i < size; i++) {
             checkInterrupted();
@@ -469,7 +471,7 @@ final class AelisCyclicDemandSolver<K, V> {
         }
 
         SeedSchedule<K, V> seedSchedule = proveFiringSchedule(
-                component, selected, firings, available, endStock, effectiveOutput, consumers);
+                component, selected, firings, available, endStock, effectiveOutput, consumers, internalInputs);
         if (seedSchedule == null) {
             return null;
         }
@@ -523,10 +525,88 @@ final class AelisCyclicDemandSolver<K, V> {
                 seedSchedule.executionSchedule);
     }
 
+    private static int[] selectionTopologicalOrder(List<List<DemandEdge>> consumers)
+            throws InterruptedException {
+        int size = consumers.size();
+        var indegrees = new int[size];
+        for (var edges : consumers) {
+            checkInterrupted();
+            for (var edge : edges) {
+                checkInterrupted();
+                indegrees[edge.keyIndex]++;
+            }
+        }
+        // The order array also serves as Kahn's queue.
+        var order = new int[size];
+        int count = 0;
+        for (int index = 0; index < size; index++) {
+            if (indegrees[index] == 0) order[count++] = index;
+        }
+        for (int i = 0; i < count; i++) {
+            checkInterrupted();
+            for (var edge : consumers.get(order[i])) {
+                checkInterrupted();
+                if (--indegrees[edge.keyIndex] == 0) order[count++] = edge.keyIndex;
+            }
+        }
+        return count == size ? order : null;
+    }
+
+    private boolean propagateCyclicDemand(BigInteger[] required, BigInteger[] effectiveOutput,
+            List<List<DemandEdge>> consumers, BigInteger[] firings) throws InterruptedException {
+        int size = required.length;
+        var pending = new ArrayDeque<Integer>();
+        var queued = new boolean[size];
+        for (int index = 0; index < size; index++) {
+            if (effectiveOutput[index] == null) continue;
+            pending.addLast(index);
+            queued[index] = true;
+        }
+        long updates = 0;
+        long updateLimit = 256L * size * size;
+        while (!pending.isEmpty()) {
+            if (!checkpoint()) return false;
+            if (updates == updateLimit) {
+                // Leave this candidate undecided and continue with the next one.
+                reachedBalanceUpdateLimit = true;
+                return false;
+            }
+            updates++;
+            int outputIndex = pending.removeFirst();
+            queued[outputIndex] = false;
+            if (required[outputIndex].signum() <= 0) continue;
+            if (effectiveOutput[outputIndex].signum() <= 0) return false;
+            BigInteger needed = ceilDivide(required[outputIndex], effectiveOutput[outputIndex]);
+            if (needed.compareTo(firings[outputIndex]) <= 0) continue;
+            if (!checkFiringRange(needed)) return false;
+            BigInteger delta = needed.subtract(firings[outputIndex]);
+            firings[outputIndex] = needed;
+            for (DemandEdge edge : consumers.get(outputIndex)) {
+                checkInterrupted();
+                int target = edge.keyIndex;
+                required[target] = required[target].add(edge.amount.multiply(delta));
+                if (effectiveOutput[target] != null && !queued[target]) {
+                    pending.addLast(target);
+                    queued[target] = true;
+                }
+            }
+        }
+        return true;
+    }
+
+    private boolean checkFiringRange(BigInteger needed) {
+        if (!limits.exactAmounts && needed.compareTo(LONG_MAX) > 0) {
+            stoppedBy = Failure.LONG_RANGE_OVERFLOW;
+            return false;
+        }
+        return true;
+    }
+
     private SeedSchedule<K, V> proveFiringSchedule(
             List<K> component, Variant<K, V>[] selected,
             BigInteger[] totalFirings, Map<K, BigInteger> available, BigInteger[] endStock,
-            BigInteger[] netOutput, List<List<DemandEdge>> inputs) throws InterruptedException {
+            BigInteger[] netOutput, List<List<DemandEdge>> inputs,
+            List<List<DemandEdge>> internalInputs) throws InterruptedException {
         int size = component.size();
         BigInteger[] remaining = totalFirings.clone();
         var balance = new LinkedHashMap<K, BigInteger>();
@@ -551,11 +631,10 @@ final class AelisCyclicDemandSolver<K, V> {
                 }
                 BigInteger capacity = remaining[pattern];
                 Variant<K, V> variant = selected[pattern];
-                for (K key : component) {
-                    BigInteger inputAmount = internalInputAmount(variant, key);
-                    if (inputAmount.signum() <= 0) {
-                        continue;
-                    }
+                for (DemandEdge input : internalInputs.get(pattern)) {
+                    checkInterrupted();
+                    K key = component.get(input.keyIndex);
+                    BigInteger inputAmount = input.amount;
                     if (key.equals(variant.output)
                             && variant.outputAmount.compareTo(inputAmount) >= 0
                             && value(balance, key).compareTo(inputAmount) >= 0) {
@@ -577,7 +656,8 @@ final class AelisCyclicDemandSolver<K, V> {
                 if (missing.isEmpty() && !executionSchedule.isEmpty()) {
                     // A previous batch may have spent a shared input another recipe needed.
                     // Prove the entire order from its end, not just the blocked suffix.
-                    var reordered = scheduleBackwards(component, selected, totalFirings, endStock, netOutput, inputs);
+                    var reordered = scheduleBackwards(component, selected, totalFirings, endStock, netOutput,
+                            inputs, internalInputs);
                     if (reordered != null || stoppedBy != Failure.NONE) return reordered;
                 }
                 BigInteger cheapest = null;
@@ -587,14 +667,10 @@ final class AelisCyclicDemandSolver<K, V> {
                         continue;
                     }
                     BigInteger deficit = ZERO;
-                    Variant<K, V> variant = selected[pattern];
-                    for (K key : component) {
-                        BigInteger inputAmount = internalInputAmount(variant, key);
-                        if (inputAmount.signum() <= 0) {
-                            continue;
-                        }
-                        BigInteger shortfall = inputAmount
-                                .subtract(value(balance, key));
+                    for (DemandEdge input : internalInputs.get(pattern)) {
+                        checkInterrupted();
+                        K key = component.get(input.keyIndex);
+                        BigInteger shortfall = input.amount.subtract(value(balance, key));
                         if (shortfall.signum() > 0) {
                             deficit = deficit.add(shortfall);
                         }
@@ -608,14 +684,10 @@ final class AelisCyclicDemandSolver<K, V> {
                     stoppedBy = Failure.NO_INTEGER_SOLUTION;
                     return null;
                 }
-                Variant<K, V> variant = selected[selectedPattern];
-                for (K key : component) {
-                    BigInteger inputAmount = internalInputAmount(variant, key);
-                    if (inputAmount.signum() <= 0) {
-                        continue;
-                    }
-                    BigInteger shortfall = inputAmount
-                            .subtract(value(balance, key));
+                for (DemandEdge input : internalInputs.get(selectedPattern)) {
+                    checkInterrupted();
+                    K key = component.get(input.keyIndex);
+                    BigInteger shortfall = input.amount.subtract(value(balance, key));
                     if (shortfall.signum() > 0) {
                         balance.merge(key, shortfall, BigInteger::add);
                         missing.merge(key, shortfall, BigInteger::add);
@@ -625,13 +697,12 @@ final class AelisCyclicDemandSolver<K, V> {
             }
 
             Variant<K, V> variant = selected[selectedPattern];
-            executionSchedule.add(scheduleStep(component, variant, selectedBatch));
+            executionSchedule.add(scheduleStep(component, variant, selectedBatch, internalInputs.get(selectedPattern)));
             boolean outputApplied = false;
-            for (K key : component) {
-                BigInteger inputAmount = internalInputAmount(variant, key);
-                if (inputAmount.signum() <= 0) {
-                    continue;
-                }
+            for (DemandEdge input : internalInputs.get(selectedPattern)) {
+                checkInterrupted();
+                K key = component.get(input.keyIndex);
+                BigInteger inputAmount = input.amount;
                 if (key.equals(variant.output)
                         && variant.outputAmount.compareTo(inputAmount) >= 0) {
                     BigInteger afterFirstConsumption = value(balance, key)
@@ -671,7 +742,7 @@ final class AelisCyclicDemandSolver<K, V> {
      * with the original inventory and firing counts, without any injected seed. */
     private SeedSchedule<K, V> scheduleBackwards(List<K> keys, Variant<K, V>[] selected,
             BigInteger[] firings, BigInteger[] endStock, BigInteger[] netOutput,
-            List<List<DemandEdge>> inputs) throws InterruptedException {
+            List<List<DemandEdge>> inputs, List<List<DemandEdge>> internalInputs) throws InterruptedException {
         var remaining = firings.clone();
         var stock = endStock.clone();
         var minimum = endStock.clone();
@@ -699,7 +770,7 @@ final class AelisCyclicDemandSolver<K, V> {
                     int key = edge.keyIndex;
                     stock[key] = stock[key].add(edge.amount.multiply(count));
                 }
-                steps.add(scheduleStep(keys, variant, count));
+                steps.add(scheduleStep(keys, variant, count, internalInputs.get(i)));
                 remaining[i] = remaining[i].subtract(count);
                 if (remaining[i].signum() == 0) unfinished--;
                 advanced = true;
@@ -717,11 +788,11 @@ final class AelisCyclicDemandSolver<K, V> {
     }
 
     private static <K, V> ScheduleStep<K, V> scheduleStep(List<K> keys, Variant<K, V> variant,
-            BigInteger count) throws InterruptedException {
+            BigInteger count, List<DemandEdge> internalInputs) throws InterruptedException {
         var inputs = new LinkedHashMap<K, BigInteger>();
-        for (K key : keys) {
-            BigInteger amount = internalInputAmount(variant, key);
-            if (amount.signum() > 0) inputs.put(key, amount);
+        for (DemandEdge input : internalInputs) {
+            checkInterrupted();
+            inputs.put(keys.get(input.keyIndex), input.amount);
         }
         var self = inputs.get(variant.output);
         return new ScheduleStep<>(variant.id, count, inputs,
@@ -834,16 +905,33 @@ final class AelisCyclicDemandSolver<K, V> {
         return indexes;
     }
 
-    private static <K, V> BigInteger internalInputAmount(
-            Variant<K, V> variant, K key) throws InterruptedException {
-        BigInteger result = ZERO;
+    private IndexedVariant indexVariant(Variant<K, V> variant, int outputIndex, Map<K, Integer> indexes)
+            throws InterruptedException {
+        BigInteger effectiveOutput = variant.outputAmount;
+        var consumers = new ArrayList<DemandEdge>();
+        // Component order determines the order used in the execution schedule.
+        var combinedInputs = new TreeMap<Integer, BigInteger>();
         for (Input<K> input : variant.inputs) {
             checkInterrupted();
-            if (key.equals(input.key)) {
-                result = result.add(input.amount);
+            Integer target = indexes.get(input.key);
+            if (target == null) continue;
+            combinedInputs.merge(target, input.amount, BigInteger::add);
+            if (target == outputIndex) {
+                effectiveOutput = effectiveOutput.subtract(input.amount);
+            } else {
+                consumers.add(new DemandEdge(target, input.amount));
             }
         }
-        return result;
+        var internalInputs = new ArrayList<DemandEdge>(combinedInputs.size());
+        for (var entry : combinedInputs.entrySet()) {
+            checkInterrupted();
+            internalInputs.add(new DemandEdge(entry.getKey(), entry.getValue()));
+        }
+        return new IndexedVariant(effectiveOutput, consumers, internalInputs);
+    }
+
+    private record IndexedVariant(BigInteger effectiveOutput, List<DemandEdge> consumers,
+            List<DemandEdge> internalInputs) {
     }
 
     private record DemandEdge(int keyIndex, BigInteger amount) {

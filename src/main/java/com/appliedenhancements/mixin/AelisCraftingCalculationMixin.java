@@ -13,6 +13,7 @@ import appeng.crafting.CraftingCalculation;
 import appeng.crafting.CraftingPlan;
 import appeng.crafting.CraftingTreeNode;
 import appeng.crafting.inv.CraftingSimulationState;
+import com.appliedenhancements.api.AelisCalculationAdmission;
 import com.appliedenhancements.api.AelisCraftingPlanner;
 import com.appliedenhancements.api.AelisExactCraftingPlanApi;
 import com.appliedenhancements.api.AelisExactRequest;
@@ -41,7 +42,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.Semaphore;
 
 @Mixin(value = CraftingCalculation.class, remap = false)
-public abstract class AelisCraftingCalculationMixin {
+public abstract class AelisCraftingCalculationMixin implements AelisCalculationAdmission {
     @Unique
     private static final int MOLECULARMANIPULATOR_MAX_BACKGROUND_CALCULATIONS =
             Math.max(1, Math.min(8, Runtime.getRuntime().availableProcessors() / 2));
@@ -88,6 +89,11 @@ public abstract class AelisCraftingCalculationMixin {
     private boolean appliedenhancements$probingExactPartial;
     @Unique
     private boolean appliedenhancements$exactProbeShortage;
+
+    @Override
+    public boolean aelis$isAelisAdmitted() {
+        return appliedenhancements$useAelis;
+    }
 
     @Inject(method = "<init>", at = @At("RETURN"))
     private void molecularmanipulator$captureRequest(Level level, IGrid grid,

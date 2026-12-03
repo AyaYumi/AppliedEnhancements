@@ -14,6 +14,7 @@ import appeng.api.networking.energy.IEnergySource;
 import appeng.api.parts.IPartItem;
 import appeng.api.parts.IPartModel;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.GenericStack;
 import appeng.api.storage.MEStorage;
 import appeng.core.AppEng;
 import appeng.core.definitions.AEItems;
@@ -22,7 +23,12 @@ import appeng.parts.automation.ExportBusPart;
 import com.appliedenhancements.AppliedEnhancements;
 import com.appliedenhancements.Config;
 import com.google.common.collect.ImmutableList;
+import appeng.util.SettingsFrom;
 import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.capabilities.BlockCapabilityCache;
 
@@ -33,6 +39,7 @@ public final class EnhancedExportBusPart extends ExportBusPart {
     private static final IPartModel ENHANCED_HAS_CHANNEL = new PartModel(MODEL_BASE,
             AppEng.makeId("part/export_bus_has_channel"));
 
+    private final BusTransferBuffer pending = new BusTransferBuffer(this);
     private @Nullable BlockCapabilityCache<GenericInternalInventory, Direction> genericCache;
 
     public EnhancedExportBusPart(IPartItem<?> partItem) {
@@ -52,6 +59,7 @@ public final class EnhancedExportBusPart extends ExportBusPart {
         boolean crafting = isUpgradedWith(AEItems.CRAFTING_CARD);
         boolean craftOnly = crafting && settings.getSetting(Settings.CRAFT_ONLY) == YesNo.YES;
         long limit = Config.ENHANCED_EXPORT_BUS_TRANSFER_LIMIT.get();
+        if (pending.hasStack()) return pending.flushToNetwork(network, source, limit);
         long remaining = limit;
         int transfers = getOperationsPerTick();
 
@@ -68,6 +76,7 @@ public final class EnhancedExportBusPart extends ExportBusPart {
                 if (fuzzy) {
                     for (var candidate : ImmutableList.copyOf(storage.getCachedInventory().findFuzzy(what, fuzzyMode))) {
                         long moved = export(adjacent, network, energy, candidate.getKey(), remaining);
+                        if (pending.hasStack()) return true;
                         if (moved > 0) {
                             remaining -= moved;
                             if (--transfers == 0 || remaining == 0) {
@@ -77,6 +86,7 @@ public final class EnhancedExportBusPart extends ExportBusPart {
                     }
                 } else {
                     long moved = export(adjacent, network, energy, what, remaining);
+                    if (pending.hasStack()) return true;
                     if (moved > 0) {
                         remaining -= moved;
                         transfers--;
@@ -126,14 +136,15 @@ public final class EnhancedExportBusPart extends ExportBusPart {
             return 0;
         }
 
-        long withdrawn = Math.max(0, network.extract(what, paid, Actionable.MODULATE, source));
-        long inserted = push(generic, what, Math.min(paid, withdrawn), Actionable.MODULATE);
-        long leftover = withdrawn - inserted;
-        if (leftover > 0) {
-            leftover -= BusTransfer.insert(network, what, leftover, Actionable.MODULATE, source);
-            BusTransfer.warnUnreturned(this, what, leftover);
-        }
-        return Math.min(paid, inserted + leftover);
+        var extracted = pending.extract(what, paid, () -> network.extract(what, paid, Actionable.MODULATE, source),
+                amount -> amount > 0 ? new GenericStack(what, amount) : null);
+        if (extracted == null) return 0;
+        long deliveryLimit = Math.min(paid, pending.available());
+        long inserted = generic != null
+                ? BusTransfer.deliver(generic, pending, what, deliveryLimit, -1)
+                : pending.deliver(deliveryLimit, count -> push(null, what, count, Actionable.MODULATE));
+        pending.flushToNetwork(network, source, Long.MAX_VALUE);
+        return inserted;
     }
 
     private @Nullable GenericInternalInventory getAdjacentInventory() {
@@ -169,6 +180,30 @@ public final class EnhancedExportBusPart extends ExportBusPart {
         double supplied = energy.extractAEPower(required, mode, PowerMultiplier.CONFIG);
         // Keep the exact long amount when fully powered; do not round-trip through double unnecessarily.
         return supplied >= required ? amount : BusTransfer.bounded((long) (supplied * energyFactor + 0.9), amount);
+    }
+
+    @Override
+    public void readFromNBT(CompoundTag tag, HolderLookup.Provider registries) {
+        super.readFromNBT(tag, registries);
+        pending.read(tag, registries);
+    }
+
+    @Override
+    public void writeToNBT(CompoundTag tag, HolderLookup.Provider registries) {
+        super.writeToNBT(tag, registries);
+        pending.write(tag, registries);
+    }
+
+    @Override
+    public void exportSettings(SettingsFrom mode, DataComponentMap.Builder builder) {
+        super.exportSettings(mode, builder);
+        pending.exportSettings(mode, builder);
+    }
+
+    @Override
+    public void importSettings(SettingsFrom mode, DataComponentMap input, @Nullable Player player) {
+        super.importSettings(mode, input, player);
+        pending.importSettings(mode, input);
     }
 
     @Override

@@ -1,61 +1,90 @@
 # Configuration / 配置参考
 
-Minecraft 1.21.1 / NeoForge.
+Applied Enhancements **1.2.0** for Minecraft **1.21.1 / NeoForge** reads its
+settings from `config/appliedenhancements-common.toml` in each instance.
 
-Applied Enhancements **1.2.0** uses `config/appliedenhancements-common.toml`
-in each instance.
-API integration: [English](docs/API_INTEGRATION.md) · [中文](docs/API_INTEGRATION_ZH.md)
+[中文说明](#中文) · [English API guide](docs/API_INTEGRATION.md) · [中文接口文档](docs/API_INTEGRATION_ZH.md)
 
 ## Runtime switch
 
-`crafting.aelis.enable_automatic_planner` defaults to `false`. Set the local
-default in **Mods → Applied Enhancements → Config**, or edit the server's
-existing section:
+AELIS starts disabled. In single-player, open
+**Mods → Applied Enhancements → Config** to change the saved default. On a
+dedicated server, edit the existing section in the server's config file.
 
 ```toml
 [crafting.aelis]
 enable_automatic_planner = true
 ```
 
-Operators can run `/aelis true`, `/aelis false` or `/aelis` (query) without
-restarting. Commands and `AelisPlannerControlApi.setEnabled` override the live
-value without writing the file; a common config reload reapplies the saved value.
-Multiplayer clients follow the server, regardless of their local default.
+Operators can also change the running setting during play.
 
-Disabling affects new calculations. Already admitted calculations and AELIS jobs
-keep their planning and execution support. Both modes use payload protocol `13`.
-Standalone enhanced devices are independent.
+| Command | Action |
+| --- | --- |
+| `/aelis` | Show the current setting |
+| `/aelis true` | Enable AELIS for new calculations |
+| `/aelis false` | Use native AE2 planning for new requests |
+
+Commands and `AelisPlannerControlApi.setEnabled(...)` change the running value.
+Edit the config file to keep a default after restarting. A common config reload
+applies the saved value again. Multiplayer clients follow the server's setting.
+
+Calculations already accepted by AELIS and existing AELIS jobs keep their
+planning and execution support after switching off. To recalculate an exact
+request from an old confirmation screen, enable AELIS again. Both settings use
+network protocol `13`, and the server synchronizes live changes to clients.
+The standalone enhanced ME devices work with either setting.
+
+### Recover a detached order
+
+Use this when a managed AELIS order has lost its connection to the original CPU
+or ME network and automatic recovery cannot reconnect it.
+
+1. As an operator, run the command in the destination network's dimension.
+   Saved tickets are shared across dimensions. Type `/aelis recover ` and press
+   **Tab** to choose a ticket.
+2. Find a loaded, active ME block, such as an ME Drive, on the network that
+   should receive the materials. Use its coordinates for the command below.
+3. Run `/aelis recover <ticket> <x> <y> <z>` to cancel the detached order and
+   return the materials still held in its saved CPU inventory.
+4. If the command reports a remainder, make room in the destination network
+   and run it again with the same ticket. The remainder stays saved between
+   attempts and across restarts.
+
+Materials already sent to providers stay with those providers. This command is
+also available while AELIS is disabled.
 
 ## Options
 
-Most integration options are used only while AELIS is enabled. Options used by
-an existing AELIS job can also apply while it finishes.
+The integration options below apply while AELIS is enabled. Existing AELIS jobs
+also retain the options they need to finish. Enhanced device limits are listed
+in their own section further down.
 
-| Path | Default | Behavior / range |
+| Config path | Default | What it controls |
 | --- | --- | --- |
-| `crafting.max_crafting_order_amount` | DISABLED | Host input, long input or BigInteger input; submitted requests keep the host planning flow |
-| `crafting.enable_progress_display` | false | Calculation progress and planner-path display |
-| `crafting.enable_enhanced_material_calculation` | false | Enhanced preview stock/crafting/missing statistics |
-| `crafting.aelis.enable_automatic_planner` | false | Default live setting for automatic AELIS and explicit planning APIs |
-| `crafting.aelis.enable_plan_screen` | true | Local client AELIS plan-review screen; false keeps AE2's original confirmation screen without changing planning or execution |
-| `crafting.aelis.enable_big_integer_planning` | true | Arithmetic preference for automatic AELIS; with the master on, explicit exact service requests remain exact even if this preference is false |
-| `crafting.aelis.max_nodes` | 100000 | 1000–1,000,000 nodes per attempt |
-| `crafting.aelis.compile_budget_ms` | 2000 | 100–30000 ms per compile attempt |
-| `crafting.aelis.enable_diagnostics` | false | Compatibility setting for older OmniSequence builds; this release emits no planning traces |
-| `crafting.aelis.cycle_solver.max_scc_nodes` | 256 | 4–1024 material nodes per cyclic component |
-| `crafting.aelis.cycle_solver.max_search_states` | 1000000 | 1000–10,000,000 branch-search states |
-| `crafting.aelis.cycle_solver.budget_ms` | 1000 | 10–5000 ms per cyclic solve |
-| `crafting.aelis.cycle_solver.seed_policy` | PRESERVE_MINIMUM | Preserve proven starter seed; MAX_THROUGHPUT uses available cycle stock |
-| `performance.pattern_cache.enabled` | true | Pattern-input and container-return caching |
-| `performance.pattern_cache.max_entries_per_pattern` | 32 | 8–256 retained entries per pattern |
-| `performance.storage_bus.enable_slot_index` | true | Candidate-slot index for item storage buses |
-| `performance.io_bus.enable_slot_routing` | true | Validated import/export routing hints |
-| `storage.infinite.enable_listing_limit_bypass` | false | Explicitly marked infinite cells supply without finite listing limits |
+| `crafting.max_crafting_order_amount` | `DISABLED` | Quantity input mode. Use one of the three values listed below |
+| `crafting.enable_progress_display` | `false` | Show calculation progress and the selected planner |
+| `crafting.enable_enhanced_material_calculation` | `false` | Show enhanced stored, crafted and missing counts in material previews |
+| `crafting.aelis.enable_automatic_planner` | `false` | Set the saved default for AELIS planning and its integration APIs |
+| `crafting.aelis.enable_plan_screen` | `true` | Use the AELIS confirmation screen on this client |
+| `crafting.aelis.enable_big_integer_planning` | `true` | Use exact arithmetic for large automatic AELIS requests. Explicit exact API requests keep their precision with either value |
+| `crafting.aelis.max_nodes` | `100000` | Maximum nodes analyzed per planning attempt, from `1000` to `1000000` |
+| `crafting.aelis.compile_budget_ms` | `2000` | Time allowed to analyze a plan, from `100` to `30000` milliseconds per attempt |
+| `crafting.aelis.enable_diagnostics` | `false` | Allow linked integrations that read this setting to enable diagnostic logging |
+| `crafting.aelis.cycle_solver.max_scc_nodes` | `256` | Maximum material nodes in one connected recipe cycle, from `4` to `1024` |
+| `crafting.aelis.cycle_solver.max_search_states` | `1000000` | Maximum candidate states searched for a cycle, from `1000` to `10000000` |
+| `crafting.aelis.cycle_solver.budget_ms` | `1000` | Time allowed for one global or local cycle solve, from `10` to `5000` milliseconds |
+| `crafting.aelis.cycle_solver.seed_policy` | `PRESERVE_MINIMUM` | Choose how much starter material to leave after a cycle finishes |
+| `performance.pattern_cache.enabled` | `true` | Cache pattern-input checks and container returns |
+| `performance.pattern_cache.max_entries_per_pattern` | `32` | Cached entries kept per pattern, from `8` to `256` |
+| `performance.storage_bus.enable_slot_index` | `true` | Reuse an index of candidate item slots on storage buses |
+| `performance.io_bus.enable_slot_routing` | `true` | Reuse checked source and destination slots on import/export buses |
+| `storage.infinite.enable_listing_limit_bypass` | `false` | Allow explicitly recognized infinite cells to supply permitted items beyond finite listing limits |
 
-These options and their sections, tooltips and enum choices have English and Simplified Chinese translations.
-With the master on, Configured 2.6.3 also uses the localized enum labels and
-translated tooltips. Generated TOML comments include both languages, numeric
-ranges and allowed values. Keep the stored identifiers below when editing TOML.
+Config screens translate option names, descriptions and enum choices into
+English and Simplified Chinese. Generated TOML comments include both languages,
+ranges and allowed values. With AELIS enabled, Configured 2.6.3 also uses the
+translated labels and tooltips. When editing TOML directly, enter the stored
+values exactly as shown below.
 
 | Stored value | English label | 中文显示 |
 | --- | --- | --- |
@@ -65,26 +94,35 @@ ranges and allowed values. Keep the stored identifiers below when editing TOML.
 | `PRESERVE_MINIMUM` | Preserve Minimum Seeds | 保留最低种子 |
 | `MAX_THROUGHPUT` | Maximum Throughput | 最大吞吐量 |
 
+`PRESERVE_MINIMUM` leaves the proven minimum starter materials for a later
+order. `MAX_THROUGHPUT` allows the current order to consume all available cycle
+materials.
+
 ## What the master switch covers
 
-Mixin bridges, optional integrations and network registration stay installed so
-the setting can change without reloading classes or disconnecting clients.
+The hooks and network channels are registered at startup, so the setting can
+change during play.
 
-| Area | Applied Enhancements integration |
+| Area | Behavior with AELIS enabled |
 | --- | --- |
-| Planning and confirmation | Intercept calculation attempts and tree requests; solve cycles, track exact requests, missing materials, crafts and bytes across simulation states, and attach metadata to plans and summaries. Open AELIS confirmations can reserve finite stock against new plans and extraction; waiting-input submission is available from the plan screen. |
-| CPU execution, progress and saves | Cycle-aware CPUs limit task and input batches, retain seeds, settle returns, and defer successful completion until the cycle finishes. This support and saved state remain available for existing jobs when new planning is off. |
-| Pattern caches | Cache encoded input validation and container-return keys under `performance.pattern_cache`. Separately, mark the network provider's sorted pattern list clean after sorting; that fix also requires the master. |
-| Storage, I/O and infinite supply | Index candidate slots on the storage bus; reuse validated import/export routing hints and import facades, and skip exhausted or zero-amount probes. Track mounted cells and wrappers; the infinite option can change permitted extraction, listings and crafting simulations for explicitly marked sources. A tag or large count alone does not change native AE2. |
-| Terminals, menus, widgets and rendering | Extend the amount field and confirmation menu; add the plan screen, graph, progress/CPU labels and tooltips, status sorting and exact amount rendering. Pattern terminals gain filters, source tooltips, group/slot controls, box selection and atomic Cut/Paste. GUI bindings and input/render events drive Quick Move and ME item actions, including server-validated extraction. The infinite option also changes compact amounts and cell tooltip previews. |
-| Packets and codecs | Both modes register the same channels and exact `CraftingStatus` codec, including login and live settings sync. |
-| Optional mods | Bridges remain available when the corresponding addon is installed. |
-| Public API | See [live and disabled-mode contracts](docs/API_INTEGRATION.md#startup-mode-and-api-calls). |
+| Planning and confirmation | Calculate supported recipe cycles, track exact quantities and crafting bytes, and reserve finite materials while confirmation screens are open. The plan screen can submit orders that wait for missing inputs |
+| CPU execution and saves | Limit cycle batches, retain required starter materials, track returned products, and finish the job once its cycle work is complete. Existing jobs keep this support after switching off |
+| Pattern caches | Cache pattern-input checks and container returns. Mark the network's sorted pattern list as up to date after sorting |
+| Storage and buses | Index candidate storage-bus slots and reuse checked import/export routes. Validate cached results and use AE2's full lookup when needed |
+| Infinite supply | Track mounted cells and their access rules. With the infinite option enabled, recognized sources supply accepted keys during extraction, listing and crafting simulation |
+| Screens and controls | Extend quantity input, show plan and CPU details, and add pattern filtering, selection, Cut/Paste, Quick Move and ME item actions |
+| Networking | Synchronize the live setting and exact crafting status using the same registered channels in both modes |
+| Optional addons | Use the relevant bridges when a supported addon is installed |
+| Public APIs | Follow each API's enabled and disabled behavior, as described in the integration guide |
+
+The API guide lists the return values and exceptions to handle when AELIS is
+disabled. [Live switch and API calls](docs/API_INTEGRATION.md#startup-mode-and-api-calls)
 
 ## Enhanced ME devices
 
-These options affect the standalone pink devices only, with or without AELIS.
-Edit `config/appliedenhancements-common.toml` on the server (or the host instance in single-player), then restart:
+These settings control the standalone pink devices in either AELIS mode. Edit
+the server's config file, or the local instance's file in single-player. The
+limits take effect when the updated common config loads.
 
 ```toml
 [enhanced_me]
@@ -93,130 +131,309 @@ import_bus_transfer_limit = 9223372036854775807
 export_bus_transfer_limit = 9223372036854775807
 ```
 
-Each value is an integer from `1` to `9223372036854775807`, in native units (items or millibuckets for item and fluid storage). The interface limit applies **per slot** to storage and stock targets. The bus limits apply **per work cycle**, not per filter. The actual transfer still depends on the available inventory, capacity and AE2 network state. A long-capable AE2 local inventory can move a long amount in one operation; standard NeoForge item/fluid handlers still use `int` and ordinary chests have their normal stack and slot limits.
-Lowering the interface limit does not delete existing stock. Slots above the new limit can still be drained, but cannot accept more until they are below the limit.
+| Setting | Limit applied to |
+| --- | --- |
+| `interface_slot_limit` | Each interface slot's capacity and stock target |
+| `import_bus_transfer_limit` | The total moved by one import-bus work cycle |
+| `export_bus_transfer_limit` | The total moved by one export-bus work cycle |
+
+Each value accepts an integer from `1` to `9223372036854775807`. Amounts use the
+storage type's native units, such as individual items or millibuckets of fluid.
+Bus limits cover all filters together. Actual transfers depend on stock,
+destination capacity and the ME network. A connected AE2 inventory with 64-bit
+support can move that quantity in one operation. Standard NeoForge item and
+fluid handlers use 32-bit counts, and ordinary chests keep their usual slot
+and stack sizes.
+
+If you lower an interface limit, existing contents stay available for extraction.
+An over-limit slot accepts more once its contents fall below the new limit.
+
+### Buffered materials and interrupted transfers
+
+When a bus holds an undelivered remainder, it saves that remainder and tries to
+deposit it into the ME network before starting another transfer. Retries obey
+the redstone card, so pulse mode needs a new pulse. The buffer persists across
+saves and is carried in the part item when you dismantle the bus.
+
+An inventory call can fail after moving some materials. If extraction or
+insertion throws, or extraction returns an unexpected material that cannot be
+returned, the bus saves a transfer record and pauses automatic retries. Check
+the warning for the bus location, material, stage and attempted quantity.
+
+For administrator recovery, the dismantled part's custom data contains the
+following records.
+
+| Data key | Contents |
+| --- | --- |
+| `appliedenhancements:pending_transfer` | Material key and recorded amount |
+| `appliedenhancements:unconfirmed_transfer` | Quantity whose actual transfer needs checking |
+| `appliedenhancements:unconfirmed_stage` | `extract`, `insert` or `unexpected_key`, identifying the operation to check |
+
+Check the source and destination inventories against the record first. Keep only
+the confirmed undelivered remainder, then clear the unconfirmed marker. A part
+reinstalled with the unresolved marker stays paused.
 
 ## Planning and reservations
 
-With the master on, the AELIS plan screen defaults on. To disable just the screen, set
-`enable_plan_screen = false` in the existing `[crafting.aelis]` section on the
-client. Once the changed configuration is loaded, an open AELIS plan screen also
-returns to the original AE2 view. This is a local presentation preference, not a
-server-controlled planner or crafting switch. With the screen enabled, the custom
-view shows a waiting state when confirmation opens and while replanning. AELIS
-results stay there; native AE2 and external results switch to AE2's original view
-without added planner labels. Detailed AELIS phases and measured progress follow
-`crafting.enable_progress_display`; the custom view's waiting animation also
-works when that setting is disabled.
+### Choose the confirmation screen
 
-Materials and Craft Tree are views of the same plan. The graph loads on demand;
-node sizes follow their text, and only cyclic amounts add a cyclic-quantity row.
-Instructions wrap below the graph or appear in the Graph Help tooltip on compact
-layouts. The 512-node, 2048-edge graph limit is fixed and has no separate setting;
-use Materials for the complete summary when the graph is limited. Layout and
-node-position changes do not change recipes or execution.
+The AELIS confirmation screen starts enabled when AELIS is on. To use AE2's
+original screen, set `enable_plan_screen = false` in the client's existing
+`[crafting.aelis]` section. When that change is loaded, an open AELIS screen also
+returns to AE2's view. This preference controls the local presentation. The
+server continues planning and executing jobs according to its own AELIS setting.
 
-With the master on, `DISABLED` leaves host quantity input unchanged,
-`LONG_MAX` extends it to signed 64-bit quantities, and
-`BIG_INTEGER` permits arbitrary-precision input. Submission calls the host's
-`confirm` and `planJob` methods, preserving its requester and returned Future.
-The quantity mode does not enable AELIS or choose an external planner. Replanning
-and Back preserve the submitted quantity through the same host methods.
-The standard crafting-service boundary accepts long; a BigInteger submission is
-exact when handled by AELIS, while other planners retain their own numeric limits.
-An exact plan alone does not give an arbitrary CPU exact execution capability.
-Long fields are compatibility projections, not proof of exact physical supply.
+With the screen enabled, opening confirmation or recalculating shows a waiting
+view. AELIS results stay there, and results from native AE2 or external planners
+return to the original view. Set `crafting.enable_progress_display = true` to
+show detailed planning phases and measured progress. The waiting animation runs
+with either progress setting.
 
-Manual confirmation reservations apply to AELIS results in enabled mode.
-Finite stock reserved by other open AELIS confirmations is excluded from new
-plans and extraction. Current explicitly infinite sources are excluded from finite locks;
-marking is determined by the current cell and access, not by a Long.MAX_VALUE count.
+### Read and navigate the tree
+
+**Materials** and **Craft Tree** show the same plan. Open Craft Tree to load its
+recipe connections, then use the following controls.
+
+- Drag a card to move it, or drag empty space to pan.
+- Scroll over the canvas or use `−` / `+` to zoom. Click the percentage to fit
+  the tree to the canvas.
+- Click a cycle-group heading to fold or expand it. External connections remain
+  attached to the group while folded.
+- Click a card to inspect it. When there is room, the right panel shows the item,
+  quantities and direct inputs. Scroll inside that panel to read more, or click
+  an input to locate its card.
+- Search or filter to find materials. Dashed connections indicate alternative
+  inputs. Use **Graph Help** on compact layouts to read the legend and controls.
+- Open **Fullscreen** for more room, and press **Esc** to return.
+
+The cyclic quantity is included in the total crafted quantity. Hover over an item
+to read full values. The tree displays up to **512 nodes and 2048 connections**,
+with a fixed display limit. When it reaches that limit, use Materials for the
+complete summary. `crafting.aelis.max_nodes` controls how many nodes the planner
+may analyze. Moving cards adjusts the displayed layout.
+
+### Enter large quantities
+
+While AELIS is enabled, set `crafting.max_crafting_order_amount` to choose an
+input range.
+
+- `DISABLED` uses the host menu's original quantity field.
+- `LONG_MAX` allows amounts up to `9223372036854775807`.
+- `BIG_INTEGER` allows arbitrary-precision input.
+
+Submit and replan through the host's normal confirmation flow. Back and replan
+preserve the submitted amount. The host chooses the planner and keeps its
+requester and asynchronous result. AELIS can read the exact BigInteger request
+at the standard long-based service boundary. Other planners use their own
+numeric limits, and the CPU needs appropriate support to execute exact orders.
+
+### Materials held by open confirmations
+
+Open AELIS confirmation screens reserve finite stock. New plans and extraction
+requests use what remains after those reservations. Recognized infinite sources
+stay available, based on the current cell and its access rules.
 
 ## Native arithmetic and remaining checks
 
-In enabled mode, Applied Enhancements does not reject native AE2 plans for
-64-bit arithmetic overflow. Exact task accounting and saturated progress
-projections remain. Thread/side checks, real material reservations and dispatch
-ownership/capacity contracts still apply. In off mode AE2 uses its own arithmetic.
+With AELIS enabled, native AE2 calculations can continue when quantities exceed
+64-bit arithmetic. The integration keeps exact task accounting where supported
+and uses capped values for long-based progress displays. CPU operations still
+check thread and side, real materials, ownership and destination capacity.
+When AELIS is disabled, native AE2 uses its own arithmetic.
 
 ## Migration and logs
 
-Old split/pre-AELIS options migrate to the current functional sections with backups.
-Old numeric order settings migrate to the three-state mode. With the master on,
-the Configured compatibility patch preserves unchanged nested settings when saving.
+Old configuration files are backed up when their settings move into the current
+sections. Numeric order settings migrate to the three-choice quantity mode.
+With AELIS enabled, the Configured compatibility patch preserves unchanged
+nested settings when saving.
 
-The diagnostics compatibility setting defaults off. Uninstalled optional addons
-do not produce missing-class warnings from this mod. Warnings and errors report
-the cause in one line. Repeated faults are limited to one message per category per
-minute, with separate rolling budgets of eight warnings and four errors per
-minute across all machines. Category history is
-bounded at 128 entries per severity; excess categories share an overflow window.
-Warnings do not consume the error budget. Logging does not alter rejection,
-retry, cancellation or material ownership.
+The diagnostics option is available for linked integrations that read it and
+starts disabled. Fault warnings and errors give a one-line cause. Each fault
+category is logged at most once per minute, and all machines share separate
+rolling limits of **eight warnings and four errors per minute**. Each severity
+keeps up to 128 category histories, with additional categories sharing a
+cooldown. Material handling follows the same rejection, retry and cancellation
+rules even when a repeated log message is suppressed.
 
 ## 中文
 
-`crafting.aelis.enable_automatic_planner` 默认关闭。可在「模组 → Applied Enhancements → 配置」
-修改本地默认值，专用服务端则修改 `config/appliedenhancements-common.toml`。
-管理员可直接执行 `/aelis true`、`/aelis false` 或 `/aelis`（查询），无需重启。
-命令与 `AelisPlannerControlApi.setEnabled` 不写入配置文件；重载通用配置会恢复保存的值。
-联机以服务器设置为准，开关两种状态均使用载荷协议 `13`。
+配置文件位于当前实例的 `config/appliedenhancements-common.toml`。
+单人游戏可通过「模组 → Applied Enhancements → 配置」修改，专用服务端应修改服务器上的文件。
 
-关闭只影响新的规划。已接受的计算与 AELIS 订单保留规划和执行支持；独立增强设备不受影响。
+### 实时开关
+
+AELIS 默认关闭。要让它在启动后开启，在已有的配置节中设置以下选项。
+
+```toml
+[crafting.aelis]
+enable_automatic_planner = true
+```
+
+管理员也可在游戏中直接切换。
+
+| 命令 | 作用 |
+| --- | --- |
+| `/aelis` | 查看当前状态 |
+| `/aelis true` | 为新的合成计算启用 AELIS |
+| `/aelis false` | 让新的请求使用 AE2 原生规划 |
+
+命令和 `AelisPlannerControlApi.setEnabled(...)` 修改本次运行中的状态。
+要保留重启后的默认值，请修改配置文件。重新加载通用配置后，会再次使用文件中保存的值。
+联机时以服务端为准，服务端会把实时开关同步给客户端，两种状态都使用网络协议 `13`。
+
+关闭后，已经被 AELIS 接受的计算和已有订单继续获得规划、执行支持。
+如果要在旧确认页重新计算精确数量的请求，请先重新开启 AELIS。
+增强 ME 设备在两种状态下都可使用。
+
+### 恢复脱离的订单
+
+托管 AELIS 订单与原 CPU 或 ME 网络失去连接，且自动恢复无法重新连接时，可由管理员处理。
+
+1. 在接收材料的网络所在维度执行操作，输入 `/aelis recover ` 后按 **Tab** 选择票据。所有维度共用已保存的票据。
+2. 在接收材料的网络上找到一个位于已加载区块内、处于活动状态的 ME 方块，例如 ME 驱动器，记下坐标。
+3. 执行 `/aelis recover <票据> <x> <y> <z>`，取消这份脱离的订单，并将其已保存 CPU 库存中的材料存入目标网络。
+4. 如果提示仍有余量，先给目标网络腾出空间，再用同一票据重试。剩余材料会保存在存档中，重启后也可继续处理。
+
+已经送到提供器或机器里的材料仍留在那里。AELIS 关闭时也可使用这条命令。
 
 ### 总开关涵盖的改动
 
-Mixin 桥接、可选联动与网络注册始终保留，切换不需要重启或重新连接。
+相关钩子和网络通道在启动时注册，因此可以在游戏中切换开关。
 
-| 领域 | Applied Enhancements 联动 |
+| 范围 | 开启 AELIS 后的行为 |
 | --- | --- |
-| 规划与确认 | 介入计算尝试及合成树请求，求解循环，在模拟状态、计划与摘要中跟踪精确订单、缺料、合成量和字节数；手动确认预留有限库存，计划界面可提交等待补料订单。 |
-| CPU、进度与存档 | 限定循环任务及投料批次，保留种子、结算返回物、延后任务完成。关闭新的规划后，已有订单继续使用执行与存档恢复支持。 |
-| 缓存 | `performance.pattern_cache` 控制样板输入校验和容器返还物缓存；网络供应方排序后的样板缓存标记修复也受总开关控制。 |
-| 存储、总线与无限供应 | 存储总线候选槽索引、输入输出总线路由提示、复用外部库存访问和跳过无效探测；跟踪挂载元件。无限选项可改变明确标记来源的可取出量、列表和合成模拟。单独加标签或使用大数值不会改变原生 AE2。 |
-| 终端、菜单、控件与绘制 | 数量输入、确认菜单、计划界面与合成树、CPU 状态排序和精确数量/提示；样板筛选、来源提示、组/槽控件、框选及原子剪切粘贴；快捷键、鼠标和绘制事件、ME 物品操作及服务端抽取；无限数量缩写和元件预览。 |
-| 载荷与编解码 | 两种状态使用相同的载荷通道与精确 `CraftingStatus` 编解码；登录和切换时同步实时设置。 |
-| 可选联动 | 安装对应附属时保留桥接。 |
-| 公开 API | 见[实时开关和关闭时的接口行为](docs/API_INTEGRATION_ZH.md#启动模式与接口调用)。 |
+| 规划与确认 | 计算支持的循环配方，记录精确材料数量和合成所需字节，并为打开的确认页预留有限材料。计划界面可以提交等待补料的订单 |
+| CPU 与存档 | 限制循环投料批次，保留所需启动材料，登记返回产物，并在循环工作完成后结束订单。关闭后，已有订单继续获得这些支持 |
+| 样板缓存 | 缓存输入检查和容器返回物，排序后将网络样板列表标记为已更新 |
+| 存储与总线 | 索引存储总线的候选槽位，复用经过检查的输入、输出路径。使用前核对缓存，必要时执行 AE2 的完整查找 |
+| 无限供应 | 跟踪已挂载元件及访问规则。开启无限选项后，已识别的来源可在抽取、列表和合成模拟中供应其允许取出的物资 |
+| 界面与操作 | 扩展数量输入，显示计划和 CPU 明细，提供样板筛选、选择、剪切粘贴、快速移动及 ME 物品操作 |
+| 网络同步 | 同步实时开关和精确合成状态，两种模式共用已注册的通道 |
+| 可选附属 | 安装支持的附属后，使用对应联动 |
+| 公开接口 | 按接入指南处理开启、关闭两种状态下的返回值和异常 |
+
+接口在关闭时的具体行为见开发者文档。[实时开关与接口调用](docs/API_INTEGRATION_ZH.md#启动模式与接口调用)
 
 ### 其他配置项
 
-上方配置表中的原版 AE2 行为选项，除总开关本身外，**仅在总开关开启时生效**，
-即使缓存或界面选项的默认值为 `true`。配置名称、说明、分组和枚举均有中英文翻译；
-开启时也会适配 Configured 2.6.3。生成的 TOML 注释提供双语说明、数值范围和可选值，
-直接编辑配置文件时请使用表中的原始枚举标识。
-订单模式的三个档位控制数量输入：`DISABLED` 沿用宿主输入，`LONG_MAX` 扩展至有符号
-64 位上限，`BIG_INTEGER` 允许任意精度输入。提交调用宿主的 `confirm → planJob`，保留
-原 requester 和 Future；重新规划与返回也通过宿主方法保留已提交的数量。数量模式不会
-开启 AELIS 或选择外部规划器。标准合成服务边界为 long；AELIS 可读取完整 BigInteger
-请求，其他规划器仍遵循其自身的数量能力。总开关开启时，大整数规划选项只控制自动规划的
-精确算术偏好，不会降低显式精确 API 请求的精度。不能把 long 投影当作完整订单或无限来源。
+下面的联动选项在开启 AELIS 后生效，已有订单也会保留完成任务所需的支持。
+增强 ME 设备的独立上限见后面的设备一节。
 
-总开关开启后，新界面默认启用。客户端配置文件已有的 `[crafting.aelis]` 节中，设置
-`enable_plan_screen = false` 即可关闭；配置重新加载后，已经打开的新界面也会切回
-AE2 原版确认界面。此项只控制当前客户端的界面，不影响服务端规划和合成执行。
-启用时，打开合成确认或重新规划都会在新界面显示等待状态。AELIS 结果留在新界面；
-AE2 原生和外部规划器的结果会切回原版确认视图，不添加规划器标签。
-AELIS 的详细阶段和实际进度受 `crafting.enable_progress_display` 控制，关闭时新界面仍显示等待动画。
+| 配置路径 | 默认值 | 用途 |
+| --- | --- | --- |
+| `crafting.max_crafting_order_amount` | `DISABLED` | 选择数量输入范围，三种取值见下方说明 |
+| `crafting.enable_progress_display` | `false` | 显示计算进度和所用规划器 |
+| `crafting.enable_enhanced_material_calculation` | `false` | 在材料预览中显示增强的库存、合成量和缺料统计 |
+| `crafting.aelis.enable_automatic_planner` | `false` | 保存 AELIS 规划和相关接口的默认开关 |
+| `crafting.aelis.enable_plan_screen` | `true` | 在当前客户端使用 AELIS 确认界面 |
+| `crafting.aelis.enable_big_integer_planning` | `true` | 对自动发起的大数量 AELIS 请求使用精确计算。显式精确 API 请求在两种取值下都保留精度 |
+| `crafting.aelis.max_nodes` | `100000` | 每次规划最多分析的节点数，可设为 `1000` 至 `1000000` |
+| `crafting.aelis.compile_budget_ms` | `2000` | 每次分析计划的时间预算，可设为 `100` 至 `30000` 毫秒 |
+| `crafting.aelis.enable_diagnostics` | `false` | 供读取此选项的联动模组开启诊断日志 |
+| `crafting.aelis.cycle_solver.max_scc_nodes` | `256` | 一个相互依赖的循环中最多包含的材料节点数，可设为 `4` 至 `1024` |
+| `crafting.aelis.cycle_solver.max_search_states` | `1000000` | 一次循环最多搜索的候选状态数，可设为 `1000` 至 `10000000` |
+| `crafting.aelis.cycle_solver.budget_ms` | `1000` | 一次全局或局部循环计算的时间预算，可设为 `10` 至 `5000` 毫秒 |
+| `crafting.aelis.cycle_solver.seed_policy` | `PRESERVE_MINIMUM` | 选择循环完成后如何保留启动材料 |
+| `performance.pattern_cache.enabled` | `true` | 缓存样板输入检查和容器返回物 |
+| `performance.pattern_cache.max_entries_per_pattern` | `32` | 每张样板保留的缓存条数，可设为 `8` 至 `256` |
+| `performance.storage_bus.enable_slot_index` | `true` | 复用物品存储总线的候选槽位索引 |
+| `performance.io_bus.enable_slot_routing` | `true` | 复用输入、输出总线中已检查的来源和目标槽位 |
+| `storage.infinite.enable_listing_limit_bypass` | `false` | 允许明确识别的无限元件按访问规则供料，超出有限列表数量 |
 
-材料列表和合成树使用同一计划。依赖图按需加载，节点尺寸随自身文本调整，只有存在
-循环合成量时才增加对应行。操作提示自动换行，紧凑布局使用“图示说明”悬浮提示。
-依赖图固定上限为 512 个材料节点、2048 条边，没有单独配置项；受限时可切回材料列表
-查看完整汇总。调整布局和节点位置不会改变配方或合成执行。
+配置界面的名称、说明和枚举取值提供中英文翻译。生成的 TOML 注释也包含双语说明、范围和可选值。
+开启 AELIS 后，Configured 2.6.3 会使用翻译后的标签和提示。直接编辑 TOML 时，请填写下表的原始标识。
 
-无限元件通过标签、运行标记或明确兼容来源识别；普通大容量元件不会因数字很大
-被视为无限。修改已有节后重启，旧配置迁移会保存备份。诊断选项供兼容联动读取。
-未安装可选附属时，本模组不会输出对应的缺类警告。警告和错误使用单行摘要，
-同类重复故障每分钟最多记录一次。所有机器共用每分钟
-最多 8 条警告、4 条错误的独立滚动限额。
+| 原始标识 | 界面显示 | 使用效果 |
+| --- | --- | --- |
+| `DISABLED` | AE2 原生处理 | 使用原有菜单的数量输入 |
+| `LONG_MAX` | 64 位整数上限 | 允许输入至 `9223372036854775807` |
+| `BIG_INTEGER` | 任意精度数量 | 允许输入更大的整数数量 |
+| `PRESERVE_MINIMUM` | 保留最低种子 | 为后续订单保留已经验证够用的最低启动材料 |
+| `MAX_THROUGHPUT` | 最大吞吐量 | 允许当前订单用完可用的循环材料 |
+
+提交、返回和重新规划继续使用原有确认流程，并保留输入数量。具体由原菜单选择规划器，
+AELIS 可在标准 long 合成服务处读取完整的大整数请求。其他规划器使用各自支持的数量范围，
+CPU 执行精确订单也需要相应支持。
+
+### 合成计划界面
+
+AELIS 开启时，新确认界面默认启用。想使用 AE2 原有界面，可在客户端已有的
+`[crafting.aelis]` 节中设置 `enable_plan_screen = false`。
+加载该设置后，已打开的新界面也会回到 AE2 视图。这个选项只控制当前客户端的显示，
+服务端照自己的开关继续规划和执行。
+
+启用时，打开确认页或重新计算会先显示等待状态。AELIS 结果留在新界面，AE2 原生和外部规划器
+的结果回到原有视图。将 `crafting.enable_progress_display` 设为 `true` 可显示详细阶段和实际进度。
+两种进度设置下都会显示等待动画。
+
+「材料列表」和「合成树」使用同一份计划。切到合成树后，可以进行以下操作。
+
+- 拖动物品卡片调整位置，拖动空白处平移画布。
+- 在画布上滚动或点击 `−` / `+` 缩放，点击百分比让整张树适应画布。
+- 点击循环组标题折叠或展开，折叠后跨组连线仍连接到分组。
+- 点击卡片查看详情。空间足够时，右侧显示物品、数量明细和直接依赖。
+  在面板中滚动可继续查看，点击依赖可定位对应卡片。
+- 用搜索和筛选查找材料。虚线表示可选输入，紧凑布局中的「图示说明」提供图例和操作提示。
+- 点击「全屏」扩大区域，按 **Esc** 返回。
+
+「其中循环」是计划合成量中通过循环配方制作的部分。悬停物品可查看完整数量。
+图形显示上限固定为 **512 个节点、2048 条连线**，达到上限后可用材料列表查看完整汇总。
+`crafting.aelis.max_nodes` 控制规划器能够分析的节点数，拖动卡片用于调整显示布局。
+
+打开的 AELIS 确认页会预留有限库存，其他新计划和抽取操作使用扣除预留后的余量。
+无限来源按当前元件及访问规则识别，可继续参与供料。
 
 ### 增强 ME 设备
 
-粉色增强设备不依赖 AELIS，不改变原版设备。修改服务端（单人存档则为本地实例）的 `config/appliedenhancements-common.toml` 后重启：
+这些设置控制独立的粉色设备，在两种 AELIS 状态下都可用。
+修改服务端的配置文件，单人游戏则修改本地实例。更新后的通用配置加载后，新上限即可生效。
 
-- `[enhanced_me]` 下 `interface_slot_limit`：增强 ME 接口的单槽容量和补货目标的上限。
-- `import_bus_transfer_limit`：增强输入总线每次工作最多搬运的总量。
-- `export_bus_transfer_limit`：增强输出总线每次工作最多搬运的总量。
+```toml
+[enhanced_me]
+interface_slot_limit = 9223372036854775807
+import_bus_transfer_limit = 9223372036854775807
+export_bus_transfer_limit = 9223372036854775807
+```
 
-三个值均可设为 `1` 至 `9223372036854775807`，默认都是 `9223372036854775807`。使用原生单位（物品个数、流体毫桶等）。实际搬运受来源、目的地容量和 AE2 网络状态限制；支持 long 的 AE2 相邻库存能在一次操作中搬运 long 数量。普通 NeoForge 物品／流体能力仍用 `int`，普通箱子的堆叠和槽位容量不会改变。
-调低接口上限不会删除已有库存。超过新上限的槽位仍可取出物品，降到上限以下后才能继续存入。
+| 设置 | 上限适用范围 |
+| --- | --- |
+| `interface_slot_limit` | 增强 ME 接口每个槽位的容量和补货目标 |
+| `import_bus_transfer_limit` | 增强 ME 输入总线每次工作的搬运总量 |
+| `export_bus_transfer_limit` | 增强 ME 输出总线每次工作的搬运总量 |
+
+每项可设为 `1` 至 `9223372036854775807`，使用对应存储类型的原生单位，例如物品个数或流体毫桶。
+总线按全部筛选项合计，实际搬运受库存、目标空间和 ME 网络限制。
+支持 64 位数量的相邻 AE2 库存可以单次搬运相应数量。普通 NeoForge 物品、流体接口使用 32 位数量，
+普通箱子也保留自身的槽位和堆叠容量。
+
+调低接口上限后，原有物资仍可取出。超过上限的槽位在数量降到新上限以下后，可继续存入。
+
+总线会保存未交付的余量，先尝试存回 ME 网络，再开始新的搬运。重试遵守红石卡设置，
+脉冲模式需要新脉冲。缓冲会随存档保存，拆下总线时也会保留在部件物品中。
+
+如果库存抽取或写入中途抛出异常，或实际抽到了无法退回的其他物资，实际搬运量就需要核对。
+总线会保存转移记录并暂停自动重试。日志会给出总线位置、物资、操作阶段和尝试数量。
+管理员可在拆下的部件自定义数据中查看记录。
+
+| 数据键 | 内容 |
+| --- | --- |
+| `appliedenhancements:pending_transfer` | 记录的物资类型和数量 |
+| `appliedenhancements:unconfirmed_transfer` | 需要核对实际转移情况的数量 |
+| `appliedenhancements:unconfirmed_stage` | `extract` 表示抽取，`insert` 表示写入，`unexpected_key` 表示抽到了其他物资 |
+
+先对照记录核对来源和目标库存，仅保留已确认尚未交付的余量，再清除未确认标记。
+带有未处理标记的部件重新安装后仍会暂停。
+
+### 大数量计算与日志
+
+开启 AELIS 后，AE2 原生计算可在数量超过 64 位范围时继续进行。
+联动会在支持的地方保留精确任务数量，并为使用 long 的进度显示提供封顶数值。
+CPU 操作仍会检查执行线程、实际材料、交付归属和目标容量。关闭 AELIS 时，原生 AE2 使用自身的计算方式。
+
+旧配置迁移到现有分组时会保存备份，旧的数字订单选项会转换成三档数量模式。
+开启 AELIS 后，通过 Configured 保存配置会保留未修改的嵌套选项。
+
+诊断选项默认关闭，供读取它的联动模组使用。故障日志用一行说明原因，同类故障每分钟最多记录一次，
+所有机器共用滚动限额，每分钟最多 **8 条警告、4 条错误**。两种级别分别保留最多 128 类故障的记录，
+超出的类别共用冷却时间。日志限流期间，材料的拒收、重试和订单取消仍按各自规则处理。

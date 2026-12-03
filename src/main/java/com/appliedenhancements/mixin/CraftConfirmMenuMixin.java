@@ -16,6 +16,7 @@ import appeng.me.helpers.PlayerSource;
 import appeng.menu.me.crafting.CraftConfirmMenu;
 import com.appliedenhancements.api.AelisCraftingRequest;
 import com.appliedenhancements.api.AelisExactRequest;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.CraftingSubmissionScope;
 import com.appliedenhancements.Config;
 import com.appliedenhancements.runtime.CraftingProgressSnapshotOrder;
@@ -362,7 +363,9 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
             long amount,
             CalculationStrategy strategy,
             Operation<Future<ICraftingPlan>> original) {
-        if (!com.appliedenhancements.config.PlannerIntegration.enabled() && appliedenhancements$submittedQuantity == null) {
+        if (!PlannerIntegration.enabled() && appliedenhancements$submittedQuantity == null) {
+            // Even a native replan must tell the client when the server replaces an existing plan.
+            if (appliedenhancements$hasPlanned) appliedenhancements$startProgressTask(false);
             return original.call(craftingService, level, requester, what, amount, strategy);
         }
         var progress = appliedenhancements$startProgressTask(
@@ -375,15 +378,32 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
         }
     }
 
-    @Inject(method = "replan", at = @At("HEAD"))
-    private void appliedenhancements$clearClientPlanBeforeReplan(CallbackInfo callback) {
-        if (((CraftConfirmMenu) (Object) this).isClientSide()) {
-            appliedenhancements$clearDisplayedPlan();
+    @WrapMethod(method = "replan")
+    private void appliedenhancements$admitExactReplan(Operation<Void> original) {
+        var menu = (CraftConfirmMenu) (Object) this;
+        if (appliedenhancements$submittedQuantity != null && !PlannerIntegration.enabled()
+                && menu.getPlayer() instanceof ServerPlayer player) {
+            // The host only saved an int projection. Reject the new calculation, not the existing plan.
+            // Leave the failed-submit dialog so the previous confirmed plan can still be viewed or retried.
+            menu.clearError();
+            player.displayClientMessage(Component.translatable("appliedenhancements.error.aelis.replan_disabled"), true);
+            return;
+        }
+        try (var quantity = CraftingSubmissionScope.withRequest(appliedenhancements$submittedQuantity)) {
+            original.call();
         }
     }
 
-    @WrapMethod(method = {"replan", "goBack"})
+    @WrapMethod(method = "goBack")
     private void appliedenhancements$keepSubmittedQuantity(Operation<Void> original) {
+        if (appliedenhancements$submittedQuantity != null && !PlannerIntegration.enabled()) {
+            var menu = (CraftConfirmMenu) (Object) this;
+            if (!menu.isClientSide()) {
+                // Do not prefill a new native order with the truncated value of the disabled exact request.
+                menu.getHost().returnToMainMenu(menu.getPlayer(), menu);
+                return;
+            }
+        }
         try (var quantity = CraftingSubmissionScope.withRequest(appliedenhancements$submittedQuantity)) {
             original.call();
         }

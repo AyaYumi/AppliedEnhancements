@@ -6,114 +6,205 @@
 
 [中文](README_ZH.md) · [API documentation](docs/API_INTEGRATION.md) · [Configuration](CONFIGURATION.md)
 
-Applied Enhancements **1.2.0** enhances AE2 crafting, storage access and pattern
-terminals for Minecraft 1.21.1 / NeoForge. It provides exact planning, cycle-aware
-CPU execution, shared batch extraction/ownership transactions and terminal tools.
+Applied Enhancements **1.2.0** adds crafting, storage and pattern-terminal tools
+to AE2 on Minecraft **1.21.1 / NeoForge**. It helps you plan large orders, craft
+recipes that depend on their own outputs, and inspect materials before starting
+a job.
 
-**AELIS planning is off by default.** Toggle it while playing with `/aelis true`
-or `/aelis false` (operator permission), or enable it from a mod via
-`AelisPlannerControlApi.setEnabled(true)`.
+**AELIS planning starts disabled.** An operator can enable it during play with
+`/aelis true`. The enhanced ME devices and Giant TNT work with either setting.
 
 ## Features
 
-| Area | Behavior |
-| --- | --- |
-| Crafting orders | Native, long and BigInteger quantity input; submission continues through the host confirmation menu |
-| AELIS | Session-local planner, exact material/byte metadata, cycle solving and safe supported fallback |
-| Plan review | Compact AELIS screen, exact material columns, cyclic quantities, filters/search, optional JEI bookmarks and a compact recipe dependency tree with draggable nodes |
-| Cycle execution | One protected inventory view for initial/batch extraction, phase limits, rollback and pending returns |
-| Manual confirmation | Finite stock reservations across open confirmations; explicitly infinite sources remain available |
-| Storage | Pattern/container caches, storage-bus candidate index and validated import/export slot hints |
-| Infinite cells | Explicit tags/runtime markers/current compatible cells, no inference from a huge finite count |
-| Pattern terminals | Duplicate/invalid filters, selection, atomic Cut/Paste and Quick Move integration |
-| Item actions | AE network context menu plus optional JEI recipe/search/extract/give integration |
-| Logging | No planning traces or startup configuration dumps; repeated faults are limited per category and globally by severity |
-
-Giant TNT is available without AELIS via `/give @s appliedenhancements:giant_tnt`.
-Place it, right-click its base, and save the X, Y and Z edge lengths (16–80 blocks each) in the AE2-style panel.
-After saving, use flint and steel or send a new redstone pulse to light the four-second fuse.
-The blast clears breakable blocks in a centered cuboid within loaded chunks, build height and the world border.
-It does not damage entities or drop blocks or container contents.
-
-The standalone **Enhanced ME Interface**, **Enhanced ME Import Bus**, and **Enhanced ME Export Bus** are in the AE2 creative tab and don't require AELIS. Each has its own limit in [`[enhanced_me]`](CONFIGURATION.md#enhanced-me-devices), defaulting to `9223372036854775807`.
+- **Large crafting orders.** Choose the normal AE2 quantity field, a signed
+  64-bit limit, or arbitrary-precision input for very large requests.
+- **Cycle crafting.** AELIS plans supported recipe loops and keeps track of
+  starter materials, batches and returned products while the CPU runs the job.
+- **Plan review.** Check stored, crafted and missing quantities in a material
+  list or an interactive crafting tree. Inspect individual items, fold cycle
+  groups, and bookmark missing materials with optional JEI support.
+- **Storage performance.** Reuse pattern and container lookups, indexed storage-bus
+  slots, and validated import/export routing information.
+- **Terminal tools.** Filter duplicate or invalid patterns, select several
+  patterns for Cut/Paste, and open item actions from ME screens.
+- **Enhanced devices.** Use the pink ME Interface, Import Bus and Export Bus
+  with configurable storage and transfer limits.
+- **Giant TNT.** Set a rectangular blast area in game and ignite it with flint
+  and steel or redstone.
 
 ## Requirements and installation
 
-Java 21, Minecraft 1.21.1, NeoForge 21.1.220+ and AE2 19.2.17+ are required.
-The default development build uses NeoForge 21.1.248, AE2 19.2.18 and
-JEI 19.70.0.469 (beta). JEI remains optional, with 19.27.0+ supported;
-JEI 19.70.0.469 itself requires NeoForge 21.1.238+. ExtendedAE, AE2WTLib,
-AdvancedAE, Data Energistics and other integrations remain optional. New addon
-versions need runtime verification when they change internal hooks.
+You need Java **21**, Minecraft **1.21.1**, NeoForge **21.1.220+** and
+Applied Energistics 2 **19.2.17+**.
 
-Install the same build on both the client and server. Both modes use payload
-protocol `13`; the server synchronizes its live setting to connected clients.
-The client does not need a matching local setting.
+1. Install NeoForge and AE2 for Minecraft 1.21.1.
+2. Put the Applied Enhancements JAR in the instance's `mods` folder.
+3. For multiplayer, install the same JAR on the client and server.
+4. Launch the game. To use AELIS planning, follow the steps below.
 
-## Configuration and use
+JEI is optional, with **19.27.0+** supported. JEI **19.70.0.469** requires
+NeoForge **21.1.238+**. ExtendedAE, AE2WTLib, AdvancedAE, Data Energistics and
+other supported addons are optional as well. Addon updates that change internal
+hooks need an in-game compatibility check.
 
-Set the default under `[crafting.aelis]` in `config/appliedenhancements-common.toml`
-or edit it through **Mods → Applied Enhancements → Config**. On a dedicated
-server, edit the server's file to persist the default. `/aelis` reports the
-live setting; command and API overrides do not edit the file. Switching off
-routes new requests to native planning without stopping existing AELIS jobs.
+## Enable AELIS
 
-Once the master is on, progress display and enhanced material preview default
-off, while cache/storage optimizations default on. The order mode changes input
-range, not planner selection; submissions still go through the host confirmation
-menu. See the [configuration and impact inventory](CONFIGURATION.md).
+1. Join a world with operator permission and run `/aelis true`.
+2. Request an item from your ME terminal as usual and enter the amount.
+3. Review the calculated materials, choose an available crafting CPU, and start
+   the order.
 
-Pattern Quick Move defaults to right-click; item actions default to Alt +
-right-click. Both are GUI-only, independently configurable NeoForge key bindings.
-Server movement/extraction revalidates permissions, source items and destination
-capacity. JEI give actions retain JEI's synchronized cheat permissions.
+| Command | What it does |
+| --- | --- |
+| `/aelis` | Shows whether AELIS is currently enabled |
+| `/aelis true` | Enables AELIS for new calculations |
+| `/aelis false` | Sends new requests through AE2's native planning |
 
-When enabled and the layout is usable, the AELIS plan screen shows its waiting
-view as soon as confirmation opens and while replanning. AELIS results stay in
-that view; native AE2 and external results switch to the original confirmation
-view without added planner labels.
-Missing materials are highlighted and can be bookmarked through JEI. Hold Shift
-when Start is disabled to submit a waiting-input order; an available CPU with enough
-storage is still required. This does not create missing ingredients or bypass
-server submission checks. When the master is on, the AELIS plan screen defaults
-on; set `crafting.aelis.enable_plan_screen = false` in the client's common configuration to
-keep AE2's original confirmation view.
+Existing AELIS calculations and jobs keep the support they need when you switch
+it off. Multiplayer follows the server's setting, which is synchronized to
+connected clients.
 
-Switch between Materials and Craft Tree to inspect the plan. The tree supports
-search, zoom, dragging, folding and fullscreen. Use Materials for the full
-summary if the tree is truncated. See [planning settings](CONFIGURATION.md#planning-and-reservations)
-for details.
+To keep AELIS enabled after restarting, set `enable_automatic_planner = true`
+in the existing `[crafting.aelis]` section of
+`config/appliedenhancements-common.toml`. In single-player, you can also use
+**Mods → Applied Enhancements → Config**. On a dedicated server, edit the
+server's file. Commands change the running setting, and a common config reload
+applies the saved value again. Full option details are in the configuration
+reference. [Configuration](CONFIGURATION.md)
 
-Infinite supply requires an explicit marker such as the
-`#appliedenhancements:infinite_storage_cells` item tag or InfiniteStorageCellMarker.
-Finite long counts and large disks are not themselves infinite supply.
+## Review a crafting plan
+
+With AELIS enabled, its confirmation screen opens while the plan is being
+calculated. AELIS results stay on that screen. Results from native AE2 or an
+external planner return to the original confirmation view.
+
+### Material list and crafting tree
+
+Use **Materials** for the complete quantity summary. Switch to **Craft Tree**
+to follow the recipes and their inputs.
+
+- Drag a card to move that item. Drag empty space to pan the canvas.
+- Use the mouse wheel or the `−` / `+` controls to zoom. Click the zoom percentage
+  to fit the tree in the canvas.
+- Click a pink cycle-group heading to fold or expand it. Arrows show how the
+  group connects to the rest of the plan, including while folded.
+- Click a card to select it. When the window has room, the right-hand panel shows
+  the item, quantity details and direct inputs. Scroll over that panel to read
+  the rest, or click an input to locate its card.
+- Use the search field and filters to find materials. Dashed connections indicate
+  alternative inputs.
+- Click **Fullscreen** for more room. Press **Esc** to return to the confirmation
+  screen.
+
+The **cyclic** amount is the part of the total crafted quantity produced through
+a recipe loop. Hover over an item to read its full quantities.
+
+The tree displays up to **512 material nodes and 2048 connections**. If the
+screen reports that the tree has reached its limit, switch to **Materials** for
+the complete summary.
+
+### Missing materials and open confirmations
+
+Missing materials are highlighted. With JEI installed, you can bookmark them
+from the plan screen. If Start is disabled because materials are missing, hold
+**Shift** to submit a job that waits for those materials. You still need an
+available CPU with enough crafting storage and must supply the ingredients.
+For each material, the job's total requested external supply, including its
+missing amount, must fit within `9223372036854775807`. Split larger shortages
+into smaller orders.
+
+Open AELIS confirmation screens reserve finite materials. Other new plans and
+extraction requests see the stock left after those reservations. Sources
+explicitly recognized as infinite supply stay available.
+
+To use AE2's original confirmation screen, set
+`crafting.aelis.enable_plan_screen = false` in the client's common config.
+This setting controls the local screen. The server continues to plan and run
+jobs according to its AELIS setting. The separate progress display and enhanced
+material-preview options start disabled and can be enabled in the config.
+[Planning settings](CONFIGURATION.md#planning-and-reservations)
+
+## Pattern and item controls
+
+Pattern Quick Move uses **right-click** by default. Item actions use
+**Alt + right-click**. You can change each binding in Minecraft's Controls
+screen, and both act within supported GUIs.
+
+Use the pattern terminal's filters to find duplicate or invalid patterns, then
+select patterns for Cut/Paste or Quick Move. The server checks your permissions,
+the source items and the destination's space before moving them. With JEI
+installed, the item menu also offers recipe, search, extraction and give-item
+actions. JEI controls permission for its give-item action.
+
+## Enhanced ME devices
+
+Find the **Enhanced ME Interface**, **Enhanced ME Import Bus** and
+**Enhanced ME Export Bus** in the AE2 creative tab.
+
+Each device has its own setting under `[enhanced_me]`. The default is
+`9223372036854775807` for each interface slot and each bus work cycle. Actual
+transfers depend on the connected inventory, its capacity and the ME network.
+A bus saves any undelivered remainder and tries to return it to the network
+before starting another transfer. The buffer is saved with the bus, including
+when you dismantle it. Setup and fault-handling details are in the configuration
+reference. [Enhanced ME devices](CONFIGURATION.md#enhanced-me-devices)
+
+## Giant TNT
+
+1. Get the block with `/give @s appliedenhancements:giant_tnt`.
+2. Place it and right-click its base to open the settings panel.
+3. Set the X, Y and Z edge lengths to **16–80 blocks each**, then save.
+4. Use flint and steel or send a new redstone pulse to start the **four-second
+   fuse**.
+
+Redstone uses the permissions of the player who saved the settings. Flint and
+steel uses the igniter's permissions. That player must stay online in the same
+dimension for the fuse to advance. TNT from an older save needs its settings
+saved again before use.
+
+The blast clears blocks and container contents within the permitted area.
+Entities stay unharmed, and cleared blocks and contents are discarded. It honors
+NeoForge explosion cancellation, target filtering and block-break permissions,
+and stays within loaded chunks, build height and the world border.
 
 ## Developer API
 
-[English integration](docs/API_INTEGRATION.md) · [中文接入](docs/API_INTEGRATION_ZH.md)
+Add Applied Enhancements as a `compileOnly` dependency and install a matching
+JAR at runtime. Use the public packages `com.appliedenhancements.api` and
+`com.appliedenhancements.api.client` for integrations.
 
-Public packages are `com.appliedenhancements.api` and `api.client`. Use compileOnly
-with a matching separate JAR. Public types and pure metadata queries remain
-available with the master off; a direct planner, exact service or terminal API
-call cannot switch native AE2 into enhanced mode. With integration enabled,
-acquire live state on the server thread; wait for planner futures asynchronously.
-Keep exact metadata when copying plans, determine your CPU's actual execution
-capability, and confirm durable ownership once.
-Internal runtime/Mixin/packet classes are not addon entry points. The deprecated
-MaxFast facade remains for existing 1.0.3 Java integrations.
+Call `AelisPlannerControlApi.setEnabled(true)` to enable the running integration.
+The API guide explains the result of each call while disabled. For crafting
+integrations, read live world state on the server thread, handle planning
+futures asynchronously, preserve exact metadata when copying plans, and confirm
+material ownership when the provider accepts it. Implement the exact execution
+API if your CPU needs to execute arbitrary-precision orders. The deprecated
+MaxFast facade remains available for existing 1.0.3 Java integrations.
+[English integration guide](docs/API_INTEGRATION.md) · [中文接入指南](docs/API_INTEGRATION_ZH.md)
 
 ## Building and validation
+
+The default development build uses NeoForge **21.1.248**, AE2 **19.2.18** and
+JEI **19.70.0.469**. Use Java 21 and run the following command from the repository
+root.
 
 ```powershell
 .\gradlew.bat clean build apiJavadoc --no-configuration-cache
 ```
 
-## Known limits
+## Large-order and recipe limits
 
-Plans and logical quantities can use BigInteger; AE inventories, provider dispatch
-and many optional-mod boundaries remain long. Admission to a CPU does not prove
-exact execution. Unsupported dynamic/cyclic branches preserve their documented
-failure/fallback boundary. AELIS caches are per planning session, not persistent
-global recipe graphs. Valid huge quantities still require time and memory.
+Plans can retain arbitrary-precision quantities through `BigInteger`. Physical
+AE inventories, provider dispatch and many addon interfaces use signed 64-bit
+counts, so exact execution depends on the CPU and connected integrations.
+AELIS handles recipe cycles within its configured size, search and time budgets.
+Unsupported branches follow their documented failure or fallback behavior.
+Recipe caches last for one planning session, and complex or very large orders
+still consume time and memory.
+
+Infinite supply requires an explicitly recognized source, such as a cell marked
+with `#appliedenhancements:infinite_storage_cells`, a runtime marker or a
+supported cell type. Enable `storage.infinite.enable_listing_limit_bypass` to
+use that supply in the integration. [Infinite storage API](docs/API_INTEGRATION.md#3-infinite-storage-markers)
 
 Licensed under [MIT](LICENSE).

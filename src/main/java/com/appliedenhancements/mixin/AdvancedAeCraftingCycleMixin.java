@@ -43,7 +43,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Pseudo
 // Apply after default-priority CPU observers, matching the Forge integration.
 @Mixin(targets = "net.pedroksl.advanced_ae.common.logic.AdvCraftingCPULogic", remap = false, priority = 900)
-public abstract class AdvancedAeCraftingCycleMixin implements QuantumCycleDispatch {
+public abstract class AdvancedAeCraftingCycleMixin implements QuantumCycleDispatch,
+        com.appliedenhancements.api.AelisCycleRuntimeAccess {
     @Shadow public abstract ListCraftingInventory getInventory();
     @Shadow public abstract GenericStack getFinalJobOutput();
     @Shadow public abstract boolean hasJob();
@@ -65,6 +66,11 @@ public abstract class AdvancedAeCraftingCycleMixin implements QuantumCycleDispat
     @Unique private boolean appliedenhancements$retainingCycleOutput;
     @Unique private static final String APPLIEDENHANCEMENTS_FINISH_TAG = "appliedenhancementsBatchFinalReturned";
     @Unique private static final String APPLIEDENHANCEMENTS_CYCLE_TAG = "appliedenhancementsCycleRuntime";
+
+    @Override
+    public AelisCycleRuntimeController aelis$getCycleRuntime() {
+        return hasJob() ? appliedenhancements$cycleRuntime : null;
+    }
 
     @Override
     public boolean appliedenhancements$requiresOrderedDispatch() {

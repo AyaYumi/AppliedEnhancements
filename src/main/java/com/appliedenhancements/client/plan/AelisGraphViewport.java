@@ -14,10 +14,12 @@ public final class AelisGraphViewport {
         y = Math.clamp(y + dy, -200_000, 200_000);
     }
     public void zoom(double factor, double anchorX, double anchorY) {
-        double wx = worldX(anchorX), wy = worldY(anchorY);
-        zoom = Math.clamp(zoom * factor, 0.25, 2.0);
-        x = anchorX - wx * zoom;
-        y = anchorY - wy * zoom;
+        place(zoom * factor, anchorX, anchorY, worldX(anchorX), worldY(anchorY));
+    }
+    void place(double scale, double screenX, double screenY, double worldX, double worldY) {
+        zoom = Math.clamp(scale, 0.25, 2.0);
+        x = screenX - worldX * zoom;
+        y = screenY - worldY * zoom;
     }
     public void reset() { zoom = 0.85; x = 22; y = 12; }
 }

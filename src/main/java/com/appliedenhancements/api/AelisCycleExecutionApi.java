@@ -2,6 +2,9 @@ package com.appliedenhancements.api;
 
 import appeng.api.networking.crafting.ICraftingCPU;
 import appeng.api.networking.crafting.ICraftingPlan;
+import appeng.api.networking.crafting.ICraftingProvider;
+import appeng.me.service.CraftingService;
+import appeng.me.cluster.implementations.CraftingCPUCluster;
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
@@ -11,6 +14,7 @@ import appeng.crafting.inv.CraftingSimulationState;
 import appeng.crafting.inv.ICraftingInventory;
 import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.AelisCycleDispatch;
+import com.appliedenhancements.runtime.AelisCycleDispatchScope;
 import com.appliedenhancements.runtime.AelisCycleExecutionNbt;
 import com.appliedenhancements.runtime.AelisCyclePatternNormalization;
 import com.appliedenhancements.runtime.AelisCyclePhaseAnalysis;
@@ -22,7 +26,10 @@ import com.github.appliedenhancements.integration.ae2.AelisCalculationPathCarrie
 import com.github.appliedenhancements.integration.ae2.AelisCycleExecutionPlanCarrier;
 import com.github.appliedenhancements.integration.ae2.AelisCyclicCraftAmountsCarrier;
 import com.github.appliedenhancements.integration.ae2.AelisCyclicCraftingTracker;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.function.Supplier;
 import java.util.Map;
 import java.math.BigInteger;
 import java.util.Objects;
@@ -34,6 +41,59 @@ import org.jetbrains.annotations.Nullable;
 /** Stable integration helpers for third-party cycle-aware CPU implementations. */
 public final class AelisCycleExecutionApi {
     private AelisCycleExecutionApi() {
+    }
+
+    /** A scheduling scope closes without checked exceptions. @since 1.2.0 */
+    public interface DispatchScope extends AutoCloseable {
+        @Override void close();
+    }
+
+    /**
+     * Reads the CPU's actual current controller outside executeCrafting as well.
+     * Query again after job changes. The returned controller is shared with native
+     * persistence and return accounting, and must only be used on the host thread.
+     *
+     * @since 1.2.0
+     */
+    public static @Nullable AelisCycleRuntimeController getRuntime(ICraftingCPU cpu) {
+        if (cpu instanceof AelisCycleRuntimeAccess access) return access.aelis$getCycleRuntime();
+        return cpu instanceof CraftingCPUCluster cluster
+                && cluster.craftingLogic instanceof AelisCycleRuntimeAccess access
+                        ? access.aelis$getCycleRuntime() : null;
+    }
+
+    /**
+     * Binds a live controller supplier to one synchronous scheduling pass. Close
+     * scopes on the same thread in reverse opening order to restore the outer scope.
+     * A supplier returning null represents an ordinary job.
+     *
+     * @since 1.2.0
+     */
+    public static DispatchScope openDispatchScope(Supplier<AelisCycleRuntimeController> runtime) {
+        var scope = AelisCycleDispatchScope.open(Objects.requireNonNull(runtime, "runtime"));
+        return scope::close;
+    }
+
+    /** Returns the controller bound to the current scheduling pass. @since 1.2.0 */
+    public static @Nullable AelisCycleRuntimeController currentRuntime() {
+        return AelisCycleDispatchScope.currentRuntime();
+    }
+
+    /**
+     * Snapshots providers with AELIS cycle wrapping suspended, preserving provider
+     * identity. The caller must guard extraction and commit through the shared
+     * batch context. Other mods' provider views retain their own semantics.
+     *
+     * @since 1.2.0
+     */
+    public static List<ICraftingProvider> getUnwrappedProviders(CraftingService service, IPatternDetails pattern) {
+        Objects.requireNonNull(service, "service");
+        Objects.requireNonNull(pattern, "pattern");
+        try (var ignored = AelisCycleDispatchScope.open(() -> null)) {
+            var providers = new ArrayList<ICraftingProvider>();
+            service.getProviders(pattern).forEach(providers::add);
+            return List.copyOf(providers);
+        }
     }
 
     /**

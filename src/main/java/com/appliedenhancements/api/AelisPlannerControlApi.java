@@ -1,5 +1,6 @@
 package com.appliedenhancements.api;
 
+import appeng.crafting.CraftingCalculation;
 import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.network.ServerConfigSyncEvents;
 
@@ -10,6 +11,18 @@ public final class AelisPlannerControlApi {
     /** Returns the effective AELIS state, including the connected server's setting on a client. */
     public static boolean isEnabled() {
         return PlannerIntegration.enabled();
+    }
+
+    /**
+     * Reads the AELIS admission snapshot after the calculation constructor has returned.
+     * Later runtime setting changes preserve this value. Individual attempts can still
+     * fall back to AE2. Null or a calculation without the admission bridge returns false.
+     *
+     * @since 1.2.0
+     */
+    public static boolean isAelisAdmitted(CraftingCalculation calculation) {
+        return (Object) calculation instanceof AelisCalculationAdmission admission
+                && admission.aelis$isAelisAdmitted();
     }
 
     /**

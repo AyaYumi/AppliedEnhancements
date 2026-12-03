@@ -1,5 +1,6 @@
 package com.appliedenhancements.tnt;
 
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.DataSlot;
@@ -43,10 +44,13 @@ public final class GiantTntMenu extends AbstractContainerMenu {
         int xSize = button & AXIS_MASK;
         int ySize = (button >>> AXIS_BITS) & AXIS_MASK;
         int zSize = button >>> (2 * AXIS_BITS);
-        if (bomb == null || !stillValid(player) || !validSize(xSize) || !validSize(ySize) || !validSize(zSize)) {
+        if (bomb == null || !(player instanceof ServerPlayer serverPlayer) || !stillValid(player)
+                || !validSize(xSize) || !validSize(ySize) || !validSize(zSize)
+                || !GiantTntBlast.mayBreak(serverPlayer.serverLevel(), bomb.getBlockPos(), bomb.getBlockState(), serverPlayer)
+                || bomb.isRemoved()) {
             return false;
         }
-        bomb.configure(xSize, ySize, zSize);
+        bomb.configure(xSize, ySize, zSize, player.getUUID());
         x.set(xSize);
         y.set(ySize);
         z.set(zSize);

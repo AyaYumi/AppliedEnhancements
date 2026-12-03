@@ -18,7 +18,7 @@ public final class AelisCycleDispatchScope implements AutoCloseable {
 
     private AelisCycleDispatchScope(Supplier<AelisCycleRuntimeController> runtime, @Nullable Object standardJob,
             @Nullable ListCraftingInventory fallbackStock) {
-        this.runtime = runtime;
+        this.runtime = runtime == null ? () -> null : runtime;
         this.standardJob = standardJob;
         this.fallbackStock = fallbackStock;
         previous = CURRENT.get();

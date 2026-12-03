@@ -14,10 +14,15 @@ public final class AelisGraphInteraction {
     }
 
     private final Map<Integer, AelisGraphLayout.Box> positions = new HashMap<>();
+    private final int cycleSideInset;
     private int draggedNode = -1;
     private int foregroundNode = -1;
     private double offsetX;
     private double offsetY;
+
+    public AelisGraphInteraction() { this(6); }
+
+    AelisGraphInteraction(int cycleSideInset) { this.cycleSideInset = cycleSideInset; }
 
     public List<AelisGraphLayout.Box> boxes(AelisGraphLayout.Drawing drawing) {
         var result = new ArrayList<AelisGraphLayout.Box>(drawing.boxes().size());
@@ -77,6 +82,6 @@ public final class AelisGraphInteraction {
             maxY = Math.max(maxY, box.y() + box.height());
         }
         if (!Double.isFinite(minX)) return new Bounds(group.x(), group.y(), group.width(), group.height());
-        return new Bounds(minX - 6, minY - 19, maxX - minX + 12, maxY - minY + 27);
+        return new Bounds(minX - cycleSideInset, minY - 19, maxX - minX + 2 * cycleSideInset, maxY - minY + 27);
     }
 }

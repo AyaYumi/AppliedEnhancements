@@ -1,5 +1,9 @@
 package com.appliedenhancements.runtime;
 
+import appeng.api.config.Actionable;
+import appeng.api.networking.security.IActionSource;
+import appeng.api.stacks.AEKey;
+import appeng.api.storage.MEStorage;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -7,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Stream;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -31,6 +36,9 @@ public final class AelisOrderStore extends SavedData {
     // A ticket has exactly one owner: its worker while bound, its saved bytes otherwise.
     private final Map<UUID, Order<CraftingCPUCluster>> live = new HashMap<>();
     private final Map<UUID, Order<CompoundTag>> cold = new HashMap<>();
+    // Once an operator claims a cold order, it can only refund inventory, never resume recipes.
+    private final Map<UUID, ListTag> refunds = new HashMap<>();
+    private boolean refunding;
     private HolderLookup.Provider registries;
 
     private AelisOrderStore() {}
@@ -43,7 +51,7 @@ public final class AelisOrderStore extends SavedData {
     }
 
     public boolean isEmpty() {
-        return live.isEmpty() && cold.isEmpty();
+        return live.isEmpty() && cold.isEmpty() && refunds.isEmpty();
     }
 
     public boolean hasColdOrders() {
@@ -128,6 +136,54 @@ public final class AelisOrderStore extends SavedData {
         }
     }
 
+    public enum RefundResult { NOT_FOUND, COMPLETE, REMAINDER }
+
+    public List<String> recoverableTickets() {
+        return Stream.concat(cold.keySet().stream(), refunds.keySet().stream())
+                .map(UUID::toString).sorted().toList();
+    }
+
+    /** Claim a detached order and return only material still in its CPU inventory, not promised outputs. */
+    public RefundResult refund(UUID ticket, MEStorage destination, IActionSource source) {
+        if (refunding) return RefundResult.NOT_FOUND;
+        var inventory = refunds.get(ticket);
+        if (inventory == null) {
+            var order = cold.get(ticket);
+            if (order == null) return RefundResult.NOT_FOUND;
+            // Take the order out of normal recovery before sending anything to another grid.
+            inventory = order.state().getList("inventory", Tag.TAG_COMPOUND).copy();
+            refunds.put(ticket, inventory);
+            cold.remove(ticket);
+            setDirty();
+        }
+        refunding = true;
+        try {
+            // Match AE2's ListCraftingInventory format. Keep undecodable keys intact for a later retry.
+            for (int i = inventory.size() - 1; i >= 0; --i) {
+                var stack = inventory.getCompound(i);
+                long amount = stack.getLong("#");
+                if (amount <= 0) {
+                    inventory.remove(i);
+                    setDirty();
+                    continue;
+                }
+                var key = AEKey.fromTagGeneric(registries, stack);
+                if (key == null) continue;
+                long inserted = Math.min(amount, destination.insert(key, amount, Actionable.MODULATE, source));
+                if (inserted <= 0) continue;
+                if (inserted == amount) inventory.remove(i);
+                else stack.putLong("#", amount - inserted);
+                setDirty();
+            }
+            if (!inventory.isEmpty()) return RefundResult.REMAINDER;
+            refunds.remove(ticket);
+            setDirty();
+            return RefundResult.COMPLETE;
+        } finally {
+            refunding = false;
+        }
+    }
+
     @Override
     public boolean isDirty() {
         // A worker's inventory can change after an autosave without a cluster dirty notification.
@@ -140,6 +196,14 @@ public final class AelisOrderStore extends SavedData {
         live.forEach((ticket, order) -> orders.add(encode(ticket, order, snapshot(order.state(), registries))));
         cold.forEach((ticket, order) -> orders.add(encode(ticket, order, order.state())));
         root.put("orders", orders);
+        var pendingRefunds = new ListTag();
+        refunds.forEach((ticket, inventory) -> {
+            var record = new CompoundTag();
+            record.putUUID("ticket", ticket);
+            record.put("inventory", inventory.copy());
+            pendingRefunds.add(record);
+        });
+        root.put("refunds", pendingRefunds);
         return root;
     }
 
@@ -167,6 +231,11 @@ public final class AelisOrderStore extends SavedData {
             var anchor = GlobalPos.CODEC.parse(NbtOps.INSTANCE, record.get("anchor")).getOrThrow();
             store.cold.put(record.getUUID("ticket"), new Order<>(record.getCompound("lease"), anchor,
                     record.getCompound("worker")));
+        }
+        var pendingRefunds = root.getList("refunds", Tag.TAG_COMPOUND);
+        for (int i = 0; i < pendingRefunds.size(); i++) {
+            var record = pendingRefunds.getCompound(i);
+            store.refunds.put(record.getUUID("ticket"), record.getList("inventory", Tag.TAG_COMPOUND));
         }
         return store;
     }

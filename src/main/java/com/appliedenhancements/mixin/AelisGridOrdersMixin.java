@@ -9,7 +9,7 @@ import appeng.me.service.CraftingService;
 import com.appliedenhancements.runtime.AelisGridOrders;
 import com.google.common.collect.ImmutableSet;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import java.util.Set;
 import org.spongepowered.asm.mixin.*;
@@ -26,12 +26,14 @@ public abstract class AelisGridOrdersMixin {
         if (appliedenhancements$orders == null) appliedenhancements$orders = new AelisGridOrders(grid,(CraftingService)(Object)this);
         return appliedenhancements$orders;
     }
-    @WrapMethod(method = "submitJob")
-    private ICraftingSubmitResult appliedenhancements$submit(ICraftingPlan plan, ICraftingRequester requester,
-            ICraftingCPU target, boolean fast, IActionSource src, Operation<ICraftingSubmitResult> original) {
-        var result = appliedenhancements$orders().submit(plan,requester,target,src,
-                (lease,holder) -> original.call(lease,holder,target,fast,src));
-        return result != null ? result : original.call(plan,requester,target,fast,src);
+    @WrapOperation(method = "submitJob", at = @At(value = "INVOKE",
+            target = "Lappeng/me/cluster/implementations/CraftingCPUCluster;submitJob(Lappeng/api/networking/IGrid;Lappeng/api/networking/crafting/ICraftingPlan;Lappeng/api/networking/security/IActionSource;Lappeng/api/networking/crafting/ICraftingRequester;)Lappeng/api/networking/crafting/ICraftingSubmitResult;"))
+    private ICraftingSubmitResult appliedenhancements$submit(CraftingCPUCluster selected, IGrid submittingGrid,
+            ICraftingPlan plan, IActionSource source, ICraftingRequester requester,
+            Operation<ICraftingSubmitResult> original) {
+        var result = appliedenhancements$orders().submit(plan, requester, selected, source,
+                (lease, holder) -> original.call(selected, submittingGrid, lease, source, holder));
+        return result != null ? result : original.call(selected, submittingGrid, plan, source, requester);
     }
     @ModifyReturnValue(method = "getCpus", at = @At("RETURN"))
     private ImmutableSet<ICraftingCPU> appliedenhancements$workers(ImmutableSet<ICraftingCPU> physical) {
