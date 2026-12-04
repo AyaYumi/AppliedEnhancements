@@ -115,11 +115,11 @@ final class AelisSimulationFirstCandidateCertificate {
         byte[] states = new byte[nodes.size()];
         var selectedInputs = new ArrayList<Input<K>>();
         Result<K> root = evaluateNode(
-                nodes, rootIndex, states, memo, selectedInputs);
+                nodes, rootIndex, states, memo, selectedInputs, new HashMap<>());
         if (!root.safe()) {
             return root;
         }
-
+        root = Result.accept(root.produced(), root.consumed(), root.touchedOwners(), root.repeatComposable());
         for (Input<K> input : selectedInputs) {
             for (K producedKey : root.produced()) {
                 final boolean accepted;
@@ -136,110 +136,97 @@ final class AelisSimulationFirstCandidateCertificate {
         return root;
     }
 
+    private static final class Frame<K> {
+        final int index;
+        final List<Result<K>> children = new ArrayList<>();
+        int cursor;
+        long volume;
+        Frame(int index) { this.index = index; }
+    }
+
     private static <K> Result<K> evaluateNode(List<Node<K>> nodes, int nodeIndex,
-            byte[] states, Result<K>[] memo, List<Input<K>> selectedInputs) {
-        if (nodeIndex < 0 || nodeIndex >= nodes.size()) {
-            return Result.reject("invalid_child");
+            byte[] states, Result<K>[] memo, List<Input<K>> selectedInputs, Map<Long, Boolean> services) {
+        int[] references = new int[nodes.size()];
+        for (var node : nodes) {
+            if (node == null) continue;
+            for (var input : node.inputs()) {
+                if (input != null && input.childIndex() >= 0 && input.childIndex() < references.length) {
+                    references[input.childIndex()]++;
+                }
+            }
         }
-        if (states[nodeIndex] == 1) {
-            return Result.reject("cycle");
+        var pending = new ArrayDeque<Frame<K>>();
+        pending.push(new Frame<>(nodeIndex));
+        while (!pending.isEmpty()) {
+            var frame = pending.peek();
+            var node = nodes.get(frame.index);
+            if (states[frame.index] == 0) {
+                if (node == null || node.amount() <= 0) return Result.reject("invalid_node_amount");
+                if (node.emitter()) return Result.reject("emitter");
+                if (node.terminal()) {
+                    if (!node.inputs().isEmpty()) return Result.reject("terminal_with_inputs");
+                    memo[frame.index] = Result.accept(Set.of(), Set.of(node.key()), Map.of(node.key(), frame.index), true);
+                    states[frame.index] = 2;
+                    pending.pop();
+                    continue;
+                }
+                if (!node.candidateShapeSafe()) return Result.reject("unsafe_candidate_shape");
+                if (!node.candidate0Live()) return Result.reject("stale_candidate0");
+                if (node.outputPerPattern() <= 0) return Result.reject("invalid_output");
+                states[frame.index] = 1;
+            }
+            if (frame.cursor < node.inputs().size()) {
+                var input = node.inputs().get(frame.cursor);
+                if (input == null || !input.liveTemplatesSafe() || input.multiplier() <= 0 || input.selectedAmount() <= 0) {
+                    return Result.reject("inexact_input");
+                }
+                int child = input.childIndex();
+                if (child < 0 || child >= nodes.size() || nodes.get(child) == null
+                        || !nodes.get(child).key().equals(input.selectedKey()) || nodes.get(child).amount() != input.selectedAmount()) {
+                    return Result.reject("input_child_mismatch");
+                }
+                if (states[child] == 1) return Result.reject("cycle");
+                if (states[child] == 0) {
+                    pending.push(new Frame<>(child));
+                    continue;
+                }
+                try {
+                    frame.volume = Math.addExact(frame.volume, Math.multiplyExact(input.multiplier(), input.selectedAmount()));
+                } catch (ArithmeticException overflow) {
+                    return Result.reject("input_overflow");
+                }
+                var claimed = claimSubstituteTemplates(input, memo[child], frame.index);
+                if (!claimed.safe()) return claimed;
+                frame.children.add(claimed);
+                selectedInputs.add(input);
+                frame.cursor++;
+                continue;
+            }
+            var result = finishNode(nodes, frame.index, frame.children, states, memo, services, references);
+            if (!result.safe()) return result;
+            memo[frame.index] = result;
+            states[frame.index] = 2;
+            pending.pop();
         }
-        if (states[nodeIndex] == 2) {
-            return memo[nodeIndex];
-        }
+        return memo[nodeIndex];
+    }
 
-        Node<K> node = nodes.get(nodeIndex);
-        if (node == null || node.amount() <= 0) {
-            return Result.reject("invalid_node_amount");
-        }
-        if (node.emitter()) {
-            return Result.reject("emitter");
-        }
-        states[nodeIndex] = 1;
-
-        if (node.terminal()) {
-            if (!node.inputs().isEmpty()) {
-                states[nodeIndex] = 0;
-                return Result.reject("terminal_with_inputs");
-            }
-            Result<K> result = Result.accept(
-                    Set.of(), Set.of(node.key()),
-                    Map.of(node.key(), nodeIndex), true);
-            memo[nodeIndex] = result;
-            states[nodeIndex] = 2;
-            return result;
-        }
-        if (!node.candidateShapeSafe()) {
-            states[nodeIndex] = 0;
-            return Result.reject("unsafe_candidate_shape");
-        }
-        if (!node.candidate0Live()) {
-            states[nodeIndex] = 0;
-            return Result.reject("stale_candidate0");
-        }
-        if (node.outputPerPattern() <= 0) {
-            states[nodeIndex] = 0;
-            return Result.reject("invalid_output");
-        }
-
-        var childResults = new ArrayList<Result<K>>(node.inputs().size());
-        long nominalInputVolume = 0;
-        for (Input<K> input : node.inputs()) {
-            if (input == null || !input.liveTemplatesSafe()
-                    || input.multiplier() <= 0 || input.selectedAmount() <= 0) {
-                states[nodeIndex] = 0;
-                return Result.reject("inexact_input");
-            }
-            Node<K> child = input.childIndex() < 0
-                    || input.childIndex() >= nodes.size()
-                    ? null : nodes.get(input.childIndex());
-            if (child == null || !child.key().equals(input.selectedKey())
-                    || child.amount() != input.selectedAmount()) {
-                states[nodeIndex] = 0;
-                return Result.reject("input_child_mismatch");
-            }
-            try {
-                nominalInputVolume = Math.addExact(
-                        nominalInputVolume,
-                        Math.multiplyExact(input.multiplier(), input.selectedAmount()));
-            } catch (ArithmeticException exception) {
-                states[nodeIndex] = 0;
-                return Result.reject("input_overflow");
-            }
-
-            Result<K> childResult = evaluateNode(
-                    nodes, input.childIndex(), states, memo, selectedInputs);
-            if (!childResult.safe()) {
-                states[nodeIndex] = 0;
-                return childResult;
-            }
-            Result<K> claimedChildResult = claimSubstituteTemplates(
-                    input, childResult, nodeIndex);
-            if (!claimedChildResult.safe()) {
-                states[nodeIndex] = 0;
-                return claimedChildResult;
-            }
-            childResults.add(claimedChildResult);
-            selectedInputs.add(input);
-        }
-
+    private static <K> Result<K> finishNode(List<Node<K>> nodes, int nodeIndex, List<Result<K>> childResults,
+            byte[] states, Result<K>[] memo, Map<Long, Boolean> services, int[] references) {
+        var node = nodes.get(nodeIndex);
         for (int left = 0; left < childResults.size(); left++) {
             Result<K> leftResult = childResults.get(left);
             if (leftResult.consumed().contains(node.key())) {
                 states[nodeIndex] = 0;
                 return Result.reject("owner_feedback");
             }
-            if (!intersection(leftResult.consumed(), node.secondaryOutputs()).isEmpty()) {
+            if (!java.util.Collections.disjoint(leftResult.consumed(), node.secondaryOutputs())) {
                 states[nodeIndex] = 0;
                 return Result.reject("secondary_output_feedback");
             }
             for (int right = left + 1; right < childResults.size(); right++) {
                 Result<K> rightResult = childResults.get(right);
-                Set<K> crossfeed = intersection(
-                        touchedKeys(leftResult), touchedKeys(rightResult));
-                String conflict = findNonComposableCrossfeed(
-                        crossfeed, leftResult, rightResult,
-                        nodes, states, memo);
+                String conflict = findNonComposableCrossfeed(leftResult, rightResult, nodes, states, memo, services);
                 if (conflict != null) {
                     states[nodeIndex] = 0;
                     return Result.reject("sibling_crossfeed", conflict);
@@ -247,9 +234,18 @@ final class AelisSimulationFirstCandidateCertificate {
             }
         }
 
-        var produced = new HashSet<K>();
-        var consumed = new HashSet<K>();
-        var touchedOwners = new HashMap<K, Integer>();
+        // An exact single-consumer edge transfers ownership of its mutable summary.
+        // The memo still carries the child's original composability bit for comparisons.
+        Result<K> owned = null;
+        if (childResults.size() == 1) {
+            var input = node.inputs().getFirst();
+            int child = input.childIndex();
+            if (references[child] == 1 && input.exact() && !nodes.get(child).terminal()
+                    && !childResults.getFirst().touchedOwners().containsKey(node.key())) owned = childResults.getFirst();
+        }
+        Set<K> produced = owned == null ? new HashSet<>() : owned.produced();
+        Set<K> consumed = owned == null ? new HashSet<>() : owned.consumed();
+        Map<K, Integer> touchedOwners = owned == null ? new HashMap<>() : owned.touchedOwners();
         produced.add(node.key());
         consumed.add(node.key());
         touchedOwners.put(node.key(), nodeIndex);
@@ -261,20 +257,17 @@ final class AelisSimulationFirstCandidateCertificate {
             touchedOwners.put(secondary, CONFLICTING_OWNER);
         }
         for (Result<K> childResult : childResults) {
+            if (childResult == owned) continue;
             produced.addAll(childResult.produced());
             consumed.addAll(childResult.consumed());
             mergeTouchedOwners(
-                    touchedOwners, childResult.touchedOwners(), nodes);
+                    touchedOwners, childResult.touchedOwners(), nodes, services);
         }
         boolean repeatComposable = node.amount() == 1;
         for (Result<K> childResult : childResults) {
             repeatComposable &= childResult.repeatComposable();
         }
-        Result<K> result = Result.accept(
-                produced, consumed, touchedOwners, repeatComposable);
-        memo[nodeIndex] = result;
-        states[nodeIndex] = 2;
-        return result;
+        return new Result<>(true, null, produced, consumed, touchedOwners, repeatComposable, null);
     }
 
     /**
@@ -290,7 +283,7 @@ final class AelisSimulationFirstCandidateCertificate {
             return childResult;
         }
 
-        Set<K> childTouched = touchedKeys(childResult);
+        var childTouched = childResult.touchedOwners().keySet();
         var consumed = new HashSet<K>(childResult.consumed());
         var touchedOwners = new HashMap<K, Integer>(
                 childResult.touchedOwners());
@@ -314,30 +307,12 @@ final class AelisSimulationFirstCandidateCertificate {
                 childResult.repeatComposable());
     }
 
-    private static <K> Set<K> touchedKeys(Result<K> result) {
-        var touched = new HashSet<K>(result.produced());
-        touched.addAll(result.consumed());
-        return touched;
-    }
-
-    private static <K> Set<K> intersection(Set<K> left, Set<K> right) {
-        var result = new HashSet<K>();
-        Set<K> smaller = left.size() <= right.size() ? left : right;
-        Set<K> larger = smaller == left ? right : left;
-        for (K value : smaller) {
-            if (larger.contains(value)) {
-                result.add(value);
-            }
-        }
-        return result;
-    }
-
     private static <K> void mergeTouchedOwners(Map<K, Integer> target,
-            Map<K, Integer> source, List<Node<K>> nodes) {
+            Map<K, Integer> source, List<Node<K>> nodes, Map<Long, Boolean> services) {
         for (Map.Entry<K, Integer> entry : source.entrySet()) {
             target.merge(entry.getKey(), entry.getValue(),
                     (left, right) -> left.equals(right)
-                            || shareCanonicalService(nodes, left, right)
+                            || shareCanonicalService(nodes, left, right, services)
                             ? left : CONFLICTING_OWNER);
         }
     }
@@ -349,9 +324,14 @@ final class AelisSimulationFirstCandidateCertificate {
      * graph cannot invalidate an otherwise shared service.
      */
     private static <K> String findNonComposableCrossfeed(
-            Set<K> crossfeed, Result<K> leftResult, Result<K> rightResult,
-            List<Node<K>> nodes, byte[] states, Result<K>[] memo) {
-        for (K key : crossfeed) {
+            Result<K> leftResult, Result<K> rightResult,
+            List<Node<K>> nodes, byte[] states, Result<K>[] memo, Map<Long, Boolean> services) {
+        var left = leftResult.touchedOwners().keySet();
+        var right = rightResult.touchedOwners().keySet();
+        var smaller = left.size() <= right.size() ? left : right;
+        var larger = smaller == left ? right : left;
+        for (K key : smaller) {
+            if (!larger.contains(key)) continue;
             Integer leftOwner = leftResult.touchedOwners().get(key);
             Integer rightOwner = rightResult.touchedOwners().get(key);
             if (leftOwner == null || rightOwner == null
@@ -360,7 +340,7 @@ final class AelisSimulationFirstCandidateCertificate {
                         key, leftOwner, rightOwner, nodes,
                         "missing_or_conflicting_owner");
             }
-            if (!shareCanonicalService(nodes, leftOwner, rightOwner)) {
+            if (!shareCanonicalService(nodes, leftOwner, rightOwner, services)) {
                 return crossfeedDetail(
                         key, leftOwner, rightOwner, nodes,
                         "different_service");
@@ -421,7 +401,7 @@ final class AelisSimulationFirstCandidateCertificate {
      * independently against the shared inventory bucket.
      */
     private static <K> boolean shareCanonicalService(
-            List<Node<K>> nodes, int leftIndex, int rightIndex) {
+            List<Node<K>> nodes, int leftIndex, int rightIndex, Map<Long, Boolean> services) {
         if (leftIndex == rightIndex) {
             return leftIndex >= 0 && leftIndex < nodes.size();
         }
@@ -430,12 +410,15 @@ final class AelisSimulationFirstCandidateCertificate {
             return false;
         }
 
+        long rootPair = pair(leftIndex, rightIndex);
+        Boolean known = services.get(rootPair);
+        if (known != null) return known;
         var pending = new ArrayDeque<Long>();
         var visited = new HashSet<Long>();
         pending.addLast(pair(leftIndex, rightIndex));
         while (!pending.isEmpty()) {
             long current = pending.removeFirst();
-            if (!visited.add(current)) {
+            if (Boolean.TRUE.equals(services.get(current)) || !visited.add(current)) {
                 continue;
             }
             int leftNodeIndex = (int) (current >> 32);
@@ -458,6 +441,7 @@ final class AelisSimulationFirstCandidateCertificate {
                     || left.outputPerPattern() != right.outputPerPattern()
                     || !left.secondaryOutputs().equals(right.secondaryOutputs())
                     || left.inputs().size() != right.inputs().size()) {
+                services.put(rootPair, false);
                 return false;
             }
 
@@ -478,16 +462,18 @@ final class AelisSimulationFirstCandidateCertificate {
                         || rightInput.childIndex() < 0
                         || leftInput.childIndex() >= nodes.size()
                         || rightInput.childIndex() >= nodes.size()) {
+                    services.put(rootPair, false);
                     return false;
                 }
                 pending.addLast(pair(
                         leftInput.childIndex(), rightInput.childIndex()));
             }
         }
+        for (long compared : visited) services.put(compared, true);
         return true;
     }
 
     private static long pair(int left, int right) {
-        return (long) left << 32 | right & 0xffffffffL;
+        return (long) Math.min(left, right) << 32 | Math.max(left, right) & 0xffffffffL;
     }
 }

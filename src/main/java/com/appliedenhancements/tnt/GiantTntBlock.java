@@ -2,7 +2,6 @@ package com.appliedenhancements.tnt;
 
 import com.mojang.serialization.MapCodec;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -17,6 +16,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
@@ -53,7 +53,7 @@ final class GiantTntBlock extends BaseEntityBlock {
 
     @Override
     protected RenderShape getRenderShape(BlockState state) {
-        return RenderShape.MODEL;
+        return state.getValue(PRIMED) ? RenderShape.ENTITYBLOCK_ANIMATED : RenderShape.MODEL;
     }
 
     @Override
@@ -62,9 +62,27 @@ final class GiantTntBlock extends BaseEntityBlock {
     }
 
     @Override
+    public @Nullable BlockState getStateForPlacement(BlockPlaceContext context) {
+        return GiantTntPartBlock.canPlace(context) ? super.getStateForPlacement(context) : null;
+    }
+
+    @Override
+    public void setPlacedBy(Level level, BlockPos pos, BlockState state, @Nullable LivingEntity placer, ItemStack stack) {
+        super.setPlacedBy(level, pos, state, placer, stack);
+        if (!level.isClientSide) GiantTntPartBlock.install(level, pos, true);
+    }
+
+    @Override
+    protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState next, boolean moving) {
+        super.onRemove(state, level, pos, next, moving);
+        if (!state.is(next.getBlock()) && !level.isClientSide) GiantTntPartBlock.remove(level, pos);
+    }
+
+    @Override
     public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
-        return !level.isClientSide && state.getValue(PRIMED)
-                ? createTickerHelper(type, GiantTnt.BLOCK_ENTITY.get(), GiantTntBlockEntity::tick)
+        return state.getValue(PRIMED)
+                ? createTickerHelper(type, GiantTnt.BLOCK_ENTITY.get(),
+                        level.isClientSide ? GiantTntBlockEntity::animateFuse : GiantTntBlockEntity::tick)
                 : null;
     }
 
@@ -72,7 +90,14 @@ final class GiantTntBlock extends BaseEntityBlock {
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
         if (!state.getValue(PRIMED) && player instanceof ServerPlayer serverPlayer
                 && level.getBlockEntity(pos) instanceof GiantTntBlockEntity bomb) {
-            serverPlayer.openMenu(new SimpleMenuProvider((id, inventory, opener) -> new GiantTntMenu(id, bomb), GiantTnt.TITLE));
+            int size = GiantTntMenu.packSize(bomb.sizeX(), bomb.sizeY(), bomb.sizeZ());
+            boolean preview = bomb.isPreviewing(player.getUUID());
+            serverPlayer.openMenu(new SimpleMenuProvider((id, inventory, opener) ->
+                    new GiantTntMenu(id, pos, bomb, size, preview), GiantTnt.TITLE), buf -> {
+                        buf.writeBlockPos(pos);
+                        buf.writeVarInt(size);
+                        buf.writeBoolean(preview);
+                    });
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }
@@ -103,6 +128,7 @@ final class GiantTntBlock extends BaseEntityBlock {
 
     @Override
     protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+        GiantTntPartBlock.install(level, pos, false);
         updatePower(state, level, pos);
     }
 
@@ -113,11 +139,11 @@ final class GiantTntBlock extends BaseEntityBlock {
         }
     }
 
-    private static void updatePower(BlockState state, ServerLevel level, BlockPos pos) {
+    static void updatePower(BlockState state, ServerLevel level, BlockPos pos) {
         if (state.getValue(PRIMED) || !(level.getBlockEntity(pos) instanceof GiantTntBlockEntity)) {
             return;
         }
-        boolean powered = level.hasNeighborSignal(pos);
+        boolean powered = GiantTntPartBlock.hasSignal(level, pos);
         if (powered != state.getValue(POWERED)) {
             BlockState updated = state.setValue(POWERED, powered);
             level.setBlock(pos, updated, UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE);
@@ -153,12 +179,5 @@ final class GiantTntBlock extends BaseEntityBlock {
         level.setBlock(pos, state.setValue(PRIMED, true), UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE);
         level.playSound(null, pos, SoundEvents.TNT_PRIMED, SoundSource.BLOCKS, 1, 1);
         return true;
-    }
-
-    @Override
-    public void animateTick(BlockState state, Level level, BlockPos pos, RandomSource random) {
-        if (state.getValue(PRIMED)) {
-            level.addParticle(ParticleTypes.SMOKE, pos.getX() + 0.5, pos.getY() + 2.05, pos.getZ() + 0.5, 0, 0.03, 0);
-        }
     }
 }

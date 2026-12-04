@@ -20,6 +20,7 @@ import appeng.menu.slot.InaccessibleSlot;
 import appeng.util.inv.AppEngInternalInventory;
 
 import com.appliedenhancements.AppliedEnhancements;
+import com.appliedenhancements.devices.TransferSettings.FaceEdit;
 
 public final class EnhancedInterfaceStockMenu extends AEBaseMenu implements ISubMenu {
     public static final MenuType<EnhancedInterfaceStockMenu> TYPE = MenuTypeBuilder
@@ -36,6 +37,8 @@ public final class EnhancedInterfaceStockMenu extends AEBaseMenu implements ISub
     private long initialAmount = -1;
     @GuiSync(2)
     private long maximumAmount = -1;
+    @GuiSync(3)
+    public int ejectFaces = -1;
 
     private EnhancedInterfaceStockMenu(MenuType<EnhancedInterfaceStockMenu> type, int id, Inventory inventory,
             EnhancedInterfaceBlockEntity host) {
@@ -43,6 +46,7 @@ public final class EnhancedInterfaceStockMenu extends AEBaseMenu implements ISub
         this.host = host;
         this.stockIcon = addSlot(new InaccessibleSlot(new AppEngInternalInventory(1), 0), SlotSemantics.MACHINE_OUTPUT);
         registerClientAction(SET_AMOUNT, String.class, this::confirm);
+        registerClientAction("setEjectFace", FaceEdit.class, this::setEjectFace);
     }
 
     static void open(ServerPlayer player, MenuHostLocator locator, int slot, GenericStack request) {
@@ -64,6 +68,7 @@ public final class EnhancedInterfaceStockMenu extends AEBaseMenu implements ISub
     public void broadcastChanges() {
         if (isServerSide()) {
             maximumAmount = LongInterfaceInventory.slotLimit();
+            ejectFaces = slotMatches() ? host.getInterfaceLogic().automation.outputFaces(configSlot) : -1;
         }
         super.broadcastChanges();
     }
@@ -76,13 +81,32 @@ public final class EnhancedInterfaceStockMenu extends AEBaseMenu implements ISub
         return maximumAmount;
     }
 
+    private boolean slotMatches() {
+        return expectedKey != null && expectedKey.equals(host.getConfig().getKey(configSlot));
+    }
+
+    public void setEjectFace(FaceEdit edit) {
+        if (isClientSide()) {
+            if (ejectFaces >= 0) {
+                ejectFaces = edit.apply(ejectFaces);
+                sendClientAction("setEjectFace", edit);
+            }
+        } else if (stillValid(getPlayer()) && slotMatches()) {
+            var automation = host.getInterfaceLogic().automation;
+            int faces = automation.outputFaces(configSlot);
+            int changed = edit.apply(faces);
+            if (changed != faces) automation.setOutputFaces(configSlot, changed);
+        }
+    }
+
     public void confirm(String text) {
         if (isClientSide()) {
             sendClientAction(SET_AMOUNT, text);
             return;
         }
         var config = host.getConfig();
-        if (expectedKey == null || !expectedKey.equals(config.getKey(configSlot))) {
+        if (!stillValid(getPlayer())) return;
+        if (!slotMatches()) {
             host.returnToMainMenu(getPlayer(), this);
             return;
         }

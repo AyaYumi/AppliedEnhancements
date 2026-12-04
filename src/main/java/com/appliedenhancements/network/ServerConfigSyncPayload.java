@@ -56,12 +56,7 @@ public record ServerConfigSyncPayload(
     }
 
     private static void handle(ServerConfigSyncPayload payload, IPayloadContext context) {
-        context.enqueueWork(() -> {
-            ServerConfigSyncState.accept(payload, context.connection().isMemoryConnection());
-            ClientCraftingProgressReset.resetIfDisabled(
-                    payload.plannerEnabled && payload.progressDisplayEnabled,
-                    context.player().containerMenu);
-        });
+        context.enqueueWork(() -> ServerConfigSyncState.accept(payload, context.connection().isMemoryConnection()));
     }
 
     @Override

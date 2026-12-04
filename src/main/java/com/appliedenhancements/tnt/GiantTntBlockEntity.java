@@ -1,10 +1,17 @@
 package com.appliedenhancements.tnt;
 
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArraySet;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
@@ -13,11 +20,12 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 
-final class GiantTntBlockEntity extends BlockEntity {
+public final class GiantTntBlockEntity extends BlockEntity {
     private static final int FUSE_TICKS = 80;
     private int x = GiantTntMenu.MIN_SIZE;
     private int y = GiantTntMenu.MIN_SIZE;
     private int z = GiantTntMenu.MIN_SIZE;
+    private final Set<UUID> previewPlayers = new CopyOnWriteArraySet<>();
     private @Nullable UUID configurator;
     private @Nullable UUID actor;
     private int fuse = -1;
@@ -27,11 +35,38 @@ final class GiantTntBlockEntity extends BlockEntity {
         super(GiantTnt.BLOCK_ENTITY.get(), pos, state);
     }
 
-    int sizeX() { return x; }
-    int sizeY() { return y; }
-    int sizeZ() { return z; }
+    public int sizeX() { return x; }
+    public int sizeY() { return y; }
+    public int sizeZ() { return z; }
+    public boolean isPreviewing(UUID player) { return previewPlayers.contains(player); }
+
+    void setPreview(UUID player, boolean enabled) {
+        if (enabled ? previewPlayers.add(player) : previewPlayers.remove(player)) {
+            setChanged();
+            level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);
+        }
+    }
     @Nullable UUID configurator() { return configurator; }
-    boolean isPrimed() { return getBlockState().getValue(GiantTntBlock.PRIMED); }
+    public boolean isPrimed() { return getBlockState().getValue(GiantTntBlock.PRIMED); }
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        if (level instanceof ServerLevel server) {
+            // Older saves only have the base. Install the missing parts after the chunk is ready.
+            server.scheduleTick(worldPosition, getBlockState().getBlock(), 1);
+        }
+    }
+
+    static void animateFuse(Level level, BlockPos pos, BlockState state, GiantTntBlockEntity bomb) {
+        if (level.getGameTime() % 2 != 0) return;
+        double x = pos.getX() + 0.5;
+        double y = pos.getY() + 2.05;
+        double z = pos.getZ() + 0.5;
+        level.addParticle(ParticleTypes.SMOKE, x, y, z, 0, 0.035, 0);
+        level.addParticle(ParticleTypes.SMALL_FLAME, x, y, z,
+                (level.random.nextDouble() - 0.5) * 0.08, 0.045, (level.random.nextDouble() - 0.5) * 0.08);
+    }
 
     void configure(int x, int y, int z, UUID configurator) {
         this.x = x;
@@ -39,6 +74,9 @@ final class GiantTntBlockEntity extends BlockEntity {
         this.z = z;
         this.configurator = configurator;
         setChanged();
+        if (!previewPlayers.isEmpty()) {
+            level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);
+        }
     }
 
     void lightFuse(UUID actor) {
@@ -81,13 +119,34 @@ final class GiantTntBlockEntity extends BlockEntity {
     @Override
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
-        tag.putInt("SizeX", x);
-        tag.putInt("SizeY", y);
-        tag.putInt("SizeZ", z);
+        writePreviewData(tag);
         if (configurator != null) tag.putUUID("Configurator", configurator);
         if (actor != null) tag.putUUID("Actor", actor);
         tag.putInt("Fuse", fuse);
         tag.putInt("Cursor", cursor);
+    }
+
+    private void writePreviewData(CompoundTag tag) {
+        tag.putInt("SizeX", x);
+        tag.putInt("SizeY", y);
+        tag.putInt("SizeZ", z);
+        if (!previewPlayers.isEmpty()) {
+            var viewers = new ListTag();
+            for (var player : previewPlayers) viewers.add(NbtUtils.createUUID(player));
+            tag.put("PreviewPlayers", viewers);
+        }
+    }
+
+    @Override
+    public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        var tag = new CompoundTag();
+        writePreviewData(tag);
+        return tag;
+    }
+
+    @Override
+    public ClientboundBlockEntityDataPacket getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
     }
 
     @Override
@@ -96,6 +155,14 @@ final class GiantTntBlockEntity extends BlockEntity {
         x = clampSize(tag.getInt("SizeX"));
         y = clampSize(tag.getInt("SizeY"));
         z = clampSize(tag.getInt("SizeZ"));
+        previewPlayers.clear();
+        var viewers = tag.getList("PreviewPlayers", Tag.TAG_INT_ARRAY);
+        for (int i = 0; i < viewers.size(); i++) {
+            if (viewers.getIntArray(i).length == 4) previewPlayers.add(NbtUtils.loadUUID(viewers.get(i)));
+        }
+        if (level != null && level.isClientSide) {
+            level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);
+        }
         configurator = tag.hasUUID("Configurator") ? tag.getUUID("Configurator") : null;
         actor = tag.hasUUID("Actor") ? tag.getUUID("Actor") : null;
         fuse = tag.contains("Fuse") ? Mth.clamp(tag.getInt("Fuse"), -1, FUSE_TICKS) : -1;

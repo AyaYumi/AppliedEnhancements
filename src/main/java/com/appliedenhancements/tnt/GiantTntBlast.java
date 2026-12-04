@@ -64,11 +64,11 @@ final class GiantTntBlast {
         if (EventHooks.onExplosionStart(level, explosion) || bomb.isRemoved()) return -1;
         if (cursor == 0) playEffect(level, center);
 
-        int minX = center.getX() - sizeX / 2;
-        int minY = center.getY() - sizeY / 2;
-        int minZ = center.getZ() - sizeZ / 2;
-        int bottom = Math.max(minY, level.getMinBuildHeight());
-        int height = Math.min(minY + sizeY, level.getMaxBuildHeight()) - bottom;
+        var bounds = GiantTnt.blastBounds(level, center, sizeX, sizeY, sizeZ);
+        int minX = bounds.minX();
+        int minZ = bounds.minZ();
+        int bottom = bounds.minY();
+        int height = bounds.getYSpan();
         int end = sizeX * height * sizeZ;
         int scanEnd = cursor + Math.min(SCAN_BUDGET, Math.max(0, end - cursor));
         var candidates = new ArrayList<BlockPos>();
@@ -88,7 +88,7 @@ final class GiantTntBlast {
                 continue;
             }
             BlockState state = chunk.getBlockState(target);
-            if (!state.isAir() && state.getDestroySpeed(level, target) >= 0) {
+            if (!state.isAir() && !state.is(GiantTnt.PART.get()) && state.getDestroySpeed(level, target) >= 0) {
                 candidates.add(target.immutable());
             }
         }

@@ -14,6 +14,8 @@ public final class NetworkHandler {
                 ExactCraftingAmountPayload::handle);
         registrar.playToServer(AelisPlanGraphRequest.TYPE, AelisPlanGraphRequest.STREAM_CODEC, AelisPlanGraphRequest::handle);
         registrar.playToClient(AelisPlanGraphPayload.TYPE, AelisPlanGraphPayload.STREAM_CODEC, AelisPlanGraphPayload::handle);
+        registrar.optional().playToClient(AelisPlanGraphPayload.Part.TYPE, AelisPlanGraphPayload.Part.STREAM_CODEC,
+                AelisPlanGraphPayload.Part::handle);
         registrar.playToServer(ForceCraftingStartPayload.TYPE, ForceCraftingStartPayload.STREAM_CODEC,
                 ForceCraftingStartPayload::handle);
         registrar.playToServer(

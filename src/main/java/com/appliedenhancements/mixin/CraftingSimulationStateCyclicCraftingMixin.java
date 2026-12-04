@@ -304,7 +304,7 @@ public abstract class CraftingSimulationStateCyclicCraftingMixin
     @Inject(method = "applyDiff", at = @At("RETURN"))
     private void appliedenhancements$mergeCyclicCraftingIntoParent(
             CraftingSimulationState parent, CallbackInfo callback) {
-        if (!com.appliedenhancements.config.PlannerIntegration.planningEnabled()) return;
+        if (appliedenhancements$bigIntegerCyclicCraftAmounts.isEmpty() && appliedenhancements$cycleExecutionSteps.isEmpty()) return;
         ((AelisCyclicCraftingTracker) parent)
                 .appliedenhancements$mergeBigIntegerCyclicCraftAmounts(
                         appliedenhancements$getBigIntegerCyclicCraftAmounts());

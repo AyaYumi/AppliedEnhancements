@@ -267,7 +267,7 @@ public final class AelisPlanner {
             PauseCheckpoint pauseCheckpoint, ProgressSink progressSink)
             throws Fallback, CraftBranchFailure, InterruptedException {
         var inventory = new ChildCraftingSimulationState(parent);
-        if (graph.restoredTreeNodes > 0) {
+        if (graph.requiresNativeNodeCount() && graph.restoredTreeNodes > 0) {
             // AE2 adds the original tree's node bytes after request() completes.
             ExactCraftingBytes.addBytes(inventory, BigInteger.valueOf(graph.restoredTreeNodes).shiftLeft(3));
         }
@@ -1626,6 +1626,11 @@ public final class AelisPlanner {
                 compiledBoundaryIndex, compiledCandidate, requestInput, validateQuantityStock);
     }
 
+    @FunctionalInterface
+    private interface TransactionStep {
+        void run() throws Fallback, CraftBranchFailure, InterruptedException;
+    }
+
     private static void executeTransactionalNode(Graph graph, int nodeIndex,
             CraftingSimulationState inventory, BigInteger requestMultipliers,
             long rootRequestedAmount, boolean simulation, KeyCounter stagedMissing,
@@ -1634,10 +1639,28 @@ public final class AelisPlanner {
             GraphConsumableInput requestInput,
             boolean validateQuantityStock)
             throws Fallback, CraftBranchFailure, InterruptedException {
-        if (!AelisRecursionGuard.tryEnterTransactional()) {
-            throw new Fallback("transactional_depth_limit");
-        }
+        // Ordinary and quantity-feedback dependencies share a work stack. A new scope is
+        // needed only for a speculative transaction that may catch and recover its own failure.
+        if (!AelisRecursionGuard.tryEnterTransactional()) throw new Fallback("nested_candidate_trial_limit");
         try {
+            var steps = new ArrayDeque<TransactionStep>();
+            expandTransaction(steps, graph, nodeIndex, inventory, requestMultipliers, rootRequestedAmount,
+                    simulation, stagedMissing, pauseCheckpoint, progressSink, compiledBoundaryIndex,
+                    compiledCandidate, requestInput, validateQuantityStock);
+            while (!steps.isEmpty()) steps.pop().run();
+        } finally {
+            AelisRecursionGuard.exitTransactional();
+        }
+    }
+
+    private static void expandTransaction(ArrayDeque<TransactionStep> steps, Graph graph, int nodeIndex,
+            CraftingSimulationState inventory, BigInteger requestMultipliers,
+            long rootRequestedAmount, boolean simulation, KeyCounter stagedMissing,
+            PauseCheckpoint pauseCheckpoint, ProgressSink progressSink,
+            int compiledBoundaryIndex, CompiledCandidate compiledCandidate,
+            GraphConsumableInput requestInput,
+            boolean validateQuantityStock)
+            throws Fallback, CraftBranchFailure, InterruptedException {
         checkpoint(pauseCheckpoint);
         if (requestMultipliers.signum() <= 0) {
             return;
@@ -1748,7 +1771,7 @@ public final class AelisPlanner {
                 && activeCandidate != null
                 && activeCandidate.quantityFeedbackProfile != null) {
             long availableItems = requestedItems.subtract(totalRequestedItems).longValueExact();
-            executeQuantityFeedbackNode(
+            executeQuantityFeedbackNode(steps,
                     graph, node, activeCandidate, inventory,
                     exactNonNegativeLong(requestedItems, "big_integer_feedback_boundary_overflow"), availableItems,
                     rootRequestedAmount, simulation, stagedMissing,
@@ -1774,85 +1797,85 @@ public final class AelisPlanner {
         List<OrderedGraphInput> selectedInputs = executeCompiledBoundary
                 ? compiledCandidate.orderedInputs
                 : node.orderedInputs;
-        for (OrderedGraphInput orderedInput : selectedInputs) {
-            checkpoint(pauseCheckpoint);
-            if (orderedInput.reusable()) {
-                GraphReusableInput reusableInput = orderedInput.reusableInput;
-                if (reusableInput.mode == BoundaryInputMode.DETERMINISTIC_DAMAGE) {
-                    if (!allocateDeterministicDamageInput(
-                            inventory, reusableInput.input, reusableInput.child,
-                            reusableInput.multiplier, exactNonNegativeLong(
-                                    patternTimes, "big_integer_damage_input_overflow"), pauseCheckpoint)) {
-                        throw new Fallback("deterministic_damage_input_unavailable");
-                    }
-                } else if (reusableInput.mode != BoundaryInputMode.INVARIANT_REUSABLE
-                        || !leaseInvariantReusableInput(
-                                inventory, reusableInput, patternTimes,
-                                returnedReusableInputs, pauseCheckpoint)) {
-                    throw new Fallback("reusable_input_unavailable");
-                }
-            } else {
-                GraphConsumableInput consumableInput = orderedInput.consumableInput;
-                if (consumableInput.remainderKey != null
-                        && (consumableInput.multiplier != consumableInput.input.getMultiplier()
-                                || !consumableInput.remainderKey.equals(AelisFixedRemainder.inspect(
-                                        consumableInput.input,
-                                        consumableInput.child.molecularmanipulator$getWhat(),
-                                        consumableInput.child.molecularmanipulator$getAmount(),
-                                        consumableInput.child.molecularmanipulator$getLevel())))) {
-                    throw new Fallback("fixed_remainder_semantics_changed");
-                }
-                BigInteger childRequests = AelisBigIntegerMath.multiply(
-                        consumableInput.multiplier, patternTimes);
-                executeTransactionalNode(
-                        graph, consumableInput.childIndex, inventory,
-                        childRequests, rootRequestedAmount, simulation,
-                        stagedMissing, pauseCheckpoint,
-                        progressSink, -1, null, consumableInput, false);
-                if (consumableInput.remainderKey != null) {
-                    returnedFixedInputs.merge(
-                            consumableInput.remainderKey, childRequests, BigInteger::add);
-                }
+        steps.push(() -> {
+            // Like AE2, container returns become visible only after every input
+            // request succeeds, including simulated requests for missing inputs.
+            for (var stack : returnedFixedInputs.entrySet()) {
+                insertFiniteReturn(inventory, stack.getKey(), stack.getValue(),
+                        "fixed_remainder_amount_overflow", "fixed_remainder_inventory_overflow");
+                ExactCraftingBytes.addStackBytes(inventory, stack.getKey(), stack.getValue());
             }
-        }
+            for (var stack : returnedReusableInputs) {
+                inventory.insert(stack.getKey(), stack.getLongValue(), Actionable.MODULATE);
+                var logicalReturns = AelisBigIntegerMath.multiply(stack.getLongValue(), patternTimes);
+                ExactCraftingBytes.addStackBytes(inventory, stack.getKey(), logicalReturns);
+            }
 
-        // Like AE2, container returns become visible only after every input
-        // request succeeds, including simulated requests for missing inputs.
-        for (var stack : returnedFixedInputs.entrySet()) {
-            insertFiniteReturn(inventory, stack.getKey(), stack.getValue(),
-                    "fixed_remainder_amount_overflow", "fixed_remainder_inventory_overflow");
-            ExactCraftingBytes.addStackBytes(inventory, stack.getKey(), stack.getValue());
-        }
-        for (var stack : returnedReusableInputs) {
-            inventory.insert(stack.getKey(), stack.getLongValue(), Actionable.MODULATE);
-            var logicalReturns = AelisBigIntegerMath.multiply(stack.getLongValue(), patternTimes);
-            ExactCraftingBytes.addStackBytes(inventory, stack.getKey(), logicalReturns);
-        }
-
-        long remainder = totalRequestedItems.remainder(BigInteger.valueOf(effectiveOutputPerPattern)).longValueExact();
-        long surplus = remainder == 0 ? 0 : effectiveOutputPerPattern - remainder;
-        if (surplus > 0) {
-            inventory.insert(node.key, surplus, Actionable.MODULATE);
-        }
-        // AE2 requests every input before inserting any output. Keep that order:
-        // a sibling can use these byproducts only after this batch has completed.
-        List<GenericStack> secondaryOutputs = executeCompiledBoundary
-                ? compiledCandidate.secondaryOutputs : node.secondaryOutputs;
-        for (GenericStack output : secondaryOutputs) {
-            insertFiniteReturn(inventory, output.what(),
-                    AelisBigIntegerMath.multiply(output.amount(), patternTimes),
-                    "big_integer_secondary_output_overflow", "secondary_output_inventory_overflow");
-        }
-        IPatternDetails pattern = executeCompiledBoundary ? compiledCandidate.details : node.details;
-        if ((Config.ENABLE_AELIS_BIG_INTEGER_PLANNING.get() || com.appliedenhancements.runtime.ExactRequestScope.current() != null)) {
-            long projectedTimes = projectedPatternTimes(inventory, pattern, patternTimes);
-            recordProjectedBigIntegerCrafting(inventory, pattern, patternTimes, projectedTimes);
-        } else {
-            inventory.addCrafting(pattern, exactNonNegativeLong(patternTimes, "pattern_count_overflow"));
-        }
-        ExactCraftingBytes.addBytes(inventory, patternTimes);
-        } finally {
-            AelisRecursionGuard.exitTransactional();
+            long remainder = totalRequestedItems.remainder(BigInteger.valueOf(effectiveOutputPerPattern)).longValueExact();
+            long surplus = remainder == 0 ? 0 : effectiveOutputPerPattern - remainder;
+            if (surplus > 0) {
+                inventory.insert(node.key, surplus, Actionable.MODULATE);
+            }
+            // AE2 requests every input before inserting any output. Keep that order:
+            // a sibling can use these byproducts only after this batch has completed.
+            List<GenericStack> secondaryOutputs = executeCompiledBoundary
+                    ? compiledCandidate.secondaryOutputs : node.secondaryOutputs;
+            for (GenericStack output : secondaryOutputs) {
+                insertFiniteReturn(inventory, output.what(),
+                        AelisBigIntegerMath.multiply(output.amount(), patternTimes),
+                        "big_integer_secondary_output_overflow", "secondary_output_inventory_overflow");
+            }
+            IPatternDetails pattern = executeCompiledBoundary ? compiledCandidate.details : node.details;
+            if ((Config.ENABLE_AELIS_BIG_INTEGER_PLANNING.get() || com.appliedenhancements.runtime.ExactRequestScope.current() != null)) {
+                long projectedTimes = projectedPatternTimes(inventory, pattern, patternTimes);
+                recordProjectedBigIntegerCrafting(inventory, pattern, patternTimes, projectedTimes);
+            } else {
+                inventory.addCrafting(pattern, exactNonNegativeLong(patternTimes, "pattern_count_overflow"));
+            }
+            ExactCraftingBytes.addBytes(inventory, patternTimes);
+        });
+        for (var orderedInput : selectedInputs.reversed()) {
+            steps.push(() -> {
+                checkpoint(pauseCheckpoint);
+                if (orderedInput.reusable()) {
+                    GraphReusableInput reusableInput = orderedInput.reusableInput;
+                    if (reusableInput.mode == BoundaryInputMode.DETERMINISTIC_DAMAGE) {
+                        if (!allocateDeterministicDamageInput(
+                                inventory, reusableInput.input, reusableInput.child,
+                                reusableInput.multiplier, exactNonNegativeLong(
+                                        patternTimes, "big_integer_damage_input_overflow"), pauseCheckpoint)) {
+                            throw new Fallback("deterministic_damage_input_unavailable");
+                        }
+                    } else if (reusableInput.mode != BoundaryInputMode.INVARIANT_REUSABLE
+                            || !leaseInvariantReusableInput(
+                                    inventory, reusableInput, patternTimes,
+                                    returnedReusableInputs, pauseCheckpoint)) {
+                        throw new Fallback("reusable_input_unavailable");
+                    }
+                } else {
+                    GraphConsumableInput consumableInput = orderedInput.consumableInput;
+                    if (consumableInput.remainderKey != null
+                            && (consumableInput.multiplier != consumableInput.input.getMultiplier()
+                                    || !consumableInput.remainderKey.equals(AelisFixedRemainder.inspect(
+                                            consumableInput.input,
+                                            consumableInput.child.molecularmanipulator$getWhat(),
+                                            consumableInput.child.molecularmanipulator$getAmount(),
+                                            consumableInput.child.molecularmanipulator$getLevel())))) {
+                        throw new Fallback("fixed_remainder_semantics_changed");
+                    }
+                    BigInteger childRequests = AelisBigIntegerMath.multiply(
+                            consumableInput.multiplier, patternTimes);
+                    if (consumableInput.remainderKey != null) {
+                        returnedFixedInputs.merge(
+                                consumableInput.remainderKey, childRequests, BigInteger::add);
+                    }
+                    expandTransaction(steps,
+                            graph, consumableInput.childIndex, inventory,
+                            childRequests, rootRequestedAmount, simulation,
+                            stagedMissing, pauseCheckpoint,
+                            progressSink, -1, null, consumableInput, false);
+                }
+            });
         }
     }
 
@@ -1868,7 +1891,7 @@ public final class AelisPlanner {
         }
     }
 
-    private static void executeQuantityFeedbackNode(
+    private static void executeQuantityFeedbackNode(ArrayDeque<TransactionStep> steps,
             Graph graph, Node node, CompiledCandidate candidate,
             CraftingSimulationState inventory,
             long requestedItems, long availableItems,
@@ -1901,6 +1924,7 @@ public final class AelisPlanner {
         }
 
         boolean feedbackSeen = false;
+        var inputSteps = new ArrayList<TransactionStep>();
         for (OrderedGraphInput orderedInput : candidate.orderedInputs) {
             checkpoint(pauseCheckpoint);
             if (orderedInput.reusable()) {
@@ -1925,46 +1949,48 @@ public final class AelisPlanner {
                 }
                 feedbackSeen = true;
                 if (childRequests > 0) {
-                    inventory.addStackBytes(
-                            feedback.key, feedback.amount, childRequests);
+                    inputSteps.add(() -> inventory.addStackBytes(feedback.key, feedback.amount, childRequests));
                 }
                 continue;
             }
             if (childRequests > 0) {
-                executeTransactionalNode(
+                inputSteps.add(() -> expandTransaction(steps,
                         graph, consumable.childIndex, inventory,
-                        childRequests, rootRequestedAmount, simulation,
+                        BigInteger.valueOf(childRequests), rootRequestedAmount, simulation,
                         stagedMissing, pauseCheckpoint, progressSink,
-                        -1, null, consumable, false);
+                        -1, null, consumable, false));
             }
         }
         if (!feedbackSeen) {
             throw new Fallback("quantity_feedback_input_missing");
         }
 
-        if (plan.surplusItems() > 0) {
-            inventory.insert(
-                    node.key, plan.surplusItems(), Actionable.MODULATE);
-        }
-        if (plan.patternTimes() > 0) {
-            inventory.addCrafting(candidate.details, plan.patternTimes());
-            var tracker = (AelisCyclicCraftingTracker) inventory;
-            tracker.appliedenhancements$recordCyclicCrafting(
-                    candidate.details, plan.patternTimes());
-            long selfItems = candidate.quantityFeedbackProfile
-                    .selfItemsPerPattern();
-            tracker.appliedenhancements$recordCycleExecutionPlan(
-                    new AelisCycleExecutionPlan(
-                            List.of(new AelisCycleExecutionPlan.Step(
-                                    candidate.details.getDefinition(),
-                                    plan.patternTimes(),
-                                    Map.of(node.key, selfItems),
-                                    Set.of(node.key))),
-                            Map.of(node.key, selfItems),
-                            Set.of(node.key),
-                            Config.CYCLE_SEED_POLICY.get()));
-            ExactCraftingBytes.addBytes(inventory, plan.patternTimes());
-        }
+        steps.push(() -> {
+            if (plan.surplusItems() > 0) {
+                inventory.insert(
+                        node.key, plan.surplusItems(), Actionable.MODULATE);
+            }
+            if (plan.patternTimes() > 0) {
+                inventory.addCrafting(candidate.details, plan.patternTimes());
+                var tracker = (AelisCyclicCraftingTracker) inventory;
+                tracker.appliedenhancements$recordCyclicCrafting(
+                        candidate.details, plan.patternTimes());
+                long selfItems = candidate.quantityFeedbackProfile
+                        .selfItemsPerPattern();
+                tracker.appliedenhancements$recordCycleExecutionPlan(
+                        new AelisCycleExecutionPlan(
+                                List.of(new AelisCycleExecutionPlan.Step(
+                                        candidate.details.getDefinition(),
+                                        plan.patternTimes(),
+                                        Map.of(node.key, selfItems),
+                                        Set.of(node.key))),
+                                Map.of(node.key, selfItems),
+                                Set.of(node.key),
+                                Config.CYCLE_SEED_POLICY.get()));
+                ExactCraftingBytes.addBytes(inventory, plan.patternTimes());
+            }
+        });
+        for (var input : inputSteps.reversed()) steps.push(input);
     }
 
     /**
@@ -2558,15 +2584,14 @@ public final class AelisPlanner {
             return false;
         }
 
-        long[] allocations = plan.candidateAllocations();
         int selectedCandidate = -1;
         for (int candidateIndex = 0;
-                candidateIndex < allocations.length; candidateIndex++) {
-            if (allocations[candidateIndex] <= 0) {
+                candidateIndex < plan.candidateCount(); candidateIndex++) {
+            if (plan.allocation(candidateIndex) <= 0) {
                 continue;
             }
             if (selectedCandidate >= 0
-                    || allocations[candidateIndex] != requestMultipliers
+                    || plan.allocation(candidateIndex) != requestMultipliers
                     || candidateIndex >= node.compiledCandidates.size()) {
                 return false;
             }
@@ -2734,10 +2759,9 @@ public final class AelisPlanner {
                         saturatedMultiply(node.amount, sparsePlan.remaining()));
             }
 
-            long[] allocations = sparsePlan.candidateAllocations();
             for (int candidateIndex = 0;
-                    candidateIndex < allocations.length; candidateIndex++) {
-                long allocation = allocations[candidateIndex];
+                    candidateIndex < sparsePlan.candidateCount(); candidateIndex++) {
+                long allocation = sparsePlan.allocation(candidateIndex);
                 if (allocation <= 0) {
                     continue;
                 }
@@ -2762,7 +2786,7 @@ public final class AelisPlanner {
             return true;
         }
 
-        if (requireSparseCapacityPlan) {
+        if (requireSparseCapacityPlan || sparsePlan != null && !sparsePlan.supported()) {
             // The direct-stock certificate proves only the compact capacity
             // model. If live templates invalidate or exceed that model, do not
             // drop into the older transactional binary allocator under a
@@ -2862,9 +2886,7 @@ public final class AelisPlanner {
         } catch (RuntimeException exception) {
             return null;
         }
-        var usedNodes = new boolean[graph.nodes.size()];
-        var states = new byte[graph.nodes.size()];
-        var liveTerminalNodes = new boolean[graph.nodes.size()];
+        var subgraph = new LinkedHashMap<Integer, SparseNode>();
         var reusableKeys = new LinkedHashMap<AEKey, Boolean>();
         var consumableTemplates =
                 new IdentityHashMap<GraphConsumableInput, List<InputTemplate>>();
@@ -2873,23 +2895,22 @@ public final class AelisPlanner {
                 new IdentityHashMap<GraphReusableInput, Boolean>();
         if (!collectSparseCapacitySubgraph(
                         graph, nodeIndex, rootOccurrence, inventory,
-                        usedNodes, states, liveTerminalNodes,
+                        subgraph,
                         reusableKeys, consumableTemplates, templateKeys,
                         validatedReusableInputs, pauseCheckpoint,
                         simulationFirstCandidate)) {
             return null;
         }
-        if (!validateSparseSubstituteGraphKeys(
-                graph, usedNodes, consumableTemplates)) {
+        // Live predicates and stock reads keep their original compiled-node order.
+        var usedNodes = new ArrayList<>(subgraph.keySet());
+        usedNodes.sort(Integer::compare);
+        if (!validateSparseSubstituteGraphKeys(graph, usedNodes, consumableTemplates)) {
             return null;
         }
 
         var keyIndexes = new LinkedHashMap<AEKey, Integer>();
-        for (int index = 0; index < graph.nodes.size(); index++) {
-            if (usedNodes[index]) {
-                keyIndexes.computeIfAbsent(
-                        graph.nodes.get(index).key, ignored -> keyIndexes.size());
-            }
+        for (int index : usedNodes) {
+            keyIndexes.computeIfAbsent(graph.nodes.get(index).key, ignored -> keyIndexes.size());
         }
         for (AEKey key : reusableKeys.keySet()) {
             keyIndexes.computeIfAbsent(key, ignored -> keyIndexes.size());
@@ -2901,29 +2922,25 @@ public final class AelisPlanner {
             return null;
         }
 
-        var modelNodes = new AelisSparseCapacitySolver.Node[graph.nodes.size()];
-        int fallbackKeyIndex = 0;
-        for (int index = 0; index < graph.nodes.size(); index++) {
-            Node graphNode = graph.nodes.get(index);
-            Integer keyIndex = keyIndexes.get(graphNode.key);
-            if (!usedNodes[index] || keyIndex == null) {
-                modelNodes[index] = AelisSparseCapacitySolver.Node.unsupported(
-                        fallbackKeyIndex, Math.max(1, graphNode.amount));
-                continue;
-            }
+        var modelNodes = new AelisSparseCapacitySolver.Node[subgraph.size()];
+        for (int graphIndex : usedNodes) {
+            checkpoint(pauseCheckpoint);
+            Node graphNode = graph.nodes.get(graphIndex);
+            SparseNode local = subgraph.get(graphIndex);
+            int index = local.index;
+            int keyIndex = keyIndexes.get(graphNode.key);
             if (graphNode.emitter) {
                 modelNodes[index] = AelisSparseCapacitySolver.Node.emitter(
                         keyIndex, graphNode.amount);
                 continue;
             }
-            if (graphNode.terminal || liveTerminalNodes[index]) {
+            if (graphNode.terminal || local.liveTerminal) {
                 modelNodes[index] = AelisSparseCapacitySolver.Node.terminal(
                         keyIndex, graphNode.amount);
                 continue;
             }
 
-            List<CompiledCandidate> candidates = getSparseCapacityCandidates(
-                    graph, graphNode, simulationFirstCandidate);
+            List<CompiledCandidate> candidates = getSparseCapacityCandidates(graph, graphNode, simulationFirstCandidate);
             if (candidates == null || candidates.isEmpty()) {
                 return null;
             }
@@ -2932,7 +2949,7 @@ public final class AelisPlanner {
             for (int candidateIndex = 0;
                     candidateIndex < candidates.size(); candidateIndex++) {
                 modelCandidates[candidateIndex] = createSparseCapacityCandidate(
-                        candidates.get(candidateIndex), keyIndexes,
+                        candidates.get(candidateIndex), keyIndexes, subgraph,
                         consumableTemplates);
                 if (modelCandidates[candidateIndex] == null) {
                     return null;
@@ -2955,9 +2972,9 @@ public final class AelisPlanner {
                     keyIndexes.size(), modelNodes);
             plan = simulationFirstCandidate
                     ? AelisSparseCapacitySolver.planSimulationFirstCandidate(
-                            model, nodeIndex, requestMultipliers, snapshot)
+                            model, subgraph.get(nodeIndex).index, requestMultipliers, snapshot)
                     : AelisSparseCapacitySolver.plan(
-                            model, nodeIndex, requestMultipliers, snapshot);
+                            model, subgraph.get(nodeIndex).index, requestMultipliers, snapshot);
         } catch (IllegalArgumentException exception) {
             return null;
         }
@@ -2966,7 +2983,7 @@ public final class AelisPlanner {
     }
 
     private static boolean validateSparseSubstituteGraphKeys(
-            Graph graph, boolean[] usedNodes,
+            Graph graph, List<Integer> usedNodes,
             IdentityHashMap<GraphConsumableInput, List<InputTemplate>> consumableTemplates) {
         for (var entry : consumableTemplates.entrySet()) {
             GraphConsumableInput consumable = entry.getKey();
@@ -2974,10 +2991,7 @@ public final class AelisPlanner {
                 continue;
             }
             AEKey selectedKey = consumable.child.molecularmanipulator$getWhat();
-            for (int nodeIndex = 0; nodeIndex < usedNodes.length; nodeIndex++) {
-                if (!usedNodes[nodeIndex]) {
-                    continue;
-                }
+            for (int nodeIndex : usedNodes) {
                 AEKey graphKey = graph.nodes.get(nodeIndex).key;
                 if (selectedKey.equals(graphKey)
                         || containsTemplateKey(entry.getValue(), graphKey)) {
@@ -3007,122 +3021,114 @@ public final class AelisPlanner {
         return false;
     }
 
+    private static final class SparseNode {
+        final int index;
+        boolean complete;
+        boolean liveTerminal;
+
+        SparseNode(int index) {
+            this.index = index;
+        }
+    }
+
     private static boolean collectSparseCapacitySubgraph(
             Graph graph, int nodeIndex,
             AelisCraftingTreeNodeBridge occurrence,
             CraftingSimulationState inventory,
-            boolean[] usedNodes, byte[] states,
-            boolean[] liveTerminalNodes,
+            Map<Integer, SparseNode> subgraph,
             Map<AEKey, Boolean> reusableKeys,
             IdentityHashMap<GraphConsumableInput, List<InputTemplate>> consumableTemplates,
             Map<AEKey, Boolean> templateKeys,
             IdentityHashMap<GraphReusableInput, Boolean> validatedReusableInputs,
             PauseCheckpoint pauseCheckpoint,
             boolean simulationFirstCandidate) throws InterruptedException {
-        Node node = graph.nodes.get(nodeIndex);
-        boolean liveTerminalOccurrence =
-                isPrunedSimulationTerminalOccurrence(
-                        node, occurrence, simulationFirstCandidate);
-        byte state = states[nodeIndex];
-        if (state == 2) {
-            usedNodes[nodeIndex] = true;
-            return node.terminal || node.emitter
-                    || liveTerminalNodes[nodeIndex]
-                            == liveTerminalOccurrence;
-        }
-        if (state == 1) {
-            // Candidate graphs may contain a cyclic alternative beside a
-            // productive recipe. Keep the component in the compact model; the
-            // solver's demand-state guard will reject only the transition that
-            // revisits it without reducing the outstanding deficit.
-            usedNodes[nodeIndex] = true;
-            return true;
-        }
-        if (state == 3) {
-            return false;
-        }
-        states[nodeIndex] = 1;
-        usedNodes[nodeIndex] = true;
-
-        if (node.terminal || node.emitter) {
-            states[nodeIndex] = 2;
-            return true;
-        }
-        List<CompiledCandidate> candidates = getSparseCapacityCandidates(
-                graph, node, simulationFirstCandidate);
-        if (candidates == null || candidates.isEmpty()) {
-            if (liveTerminalOccurrence) {
-                liveTerminalNodes[nodeIndex] = true;
-                states[nodeIndex] = 2;
-                return true;
-            }
-            states[nodeIndex] = 3;
-            return false;
-        }
-
-        for (CompiledCandidate candidate : candidates) {
-            if (!candidate.secondaryOutputs.isEmpty()
-                    || !hasDeterministicCandidateFlags(candidate)
-                    || candidate.outputPerPattern <= 0
-                    || simulationFirstCandidate
-                            && !hasVerifiedPatternSemantics(candidate)) {
-                states[nodeIndex] = 3;
-                return false;
-            }
-            for (OrderedGraphInput orderedInput : candidate.orderedInputs) {
-                checkpoint(pauseCheckpoint);
-                if (orderedInput.reusable()) {
-                    GraphReusableInput reusable = orderedInput.reusableInput;
-                    if (reusable.mode != BoundaryInputMode.INVARIANT_REUSABLE
-                            || reusable.multiplier <= 0
-                            || reusable.child.molecularmanipulator$getAmount() != 1
-                            || validatedReusableInputs.put(
-                                    reusable, Boolean.TRUE) == null
-                                    && !validateSparseReusableTemplates(
-                                            reusable, inventory,
-                                            pauseCheckpoint)) {
-                        states[nodeIndex] = 3;
-                        return false;
-                    }
-                    reusableKeys.put(
-                            reusable.child.molecularmanipulator$getWhat(), Boolean.TRUE);
+        var pending = new ArrayDeque<CandidateCursor>();
+        boolean enter = true;
+        while (enter || !pending.isEmpty()) {
+            if (enter) {
+                enter = false;
+                Node node = graph.nodes.get(nodeIndex);
+                boolean terminal = isPrunedSimulationTerminalOccurrence(node, occurrence, simulationFirstCandidate);
+                var local = subgraph.get(nodeIndex);
+                if (local != null) {
+                    // An in-flight alternative is resolved by the capacity solver's deficit state.
+                    if (local.complete && !node.terminal && !node.emitter && local.liveTerminal != terminal) return false;
                     continue;
                 }
+                local = new SparseNode(subgraph.size());
+                subgraph.put(nodeIndex, local);
+                if (node.terminal || node.emitter) {
+                    local.complete = true;
+                    continue;
+                }
+                var candidates = getSparseCapacityCandidates(graph, node, simulationFirstCandidate);
+                if (candidates == null || candidates.isEmpty()) {
+                    if (!terminal) return false;
+                    local.liveTerminal = true;
+                    local.complete = true;
+                    continue;
+                }
+                pending.push(new CandidateCursor(nodeIndex, candidates));
+            }
+            var frame = pending.peek();
+            if (frame.candidateIndex == frame.candidates.size()) {
+                subgraph.get(frame.nodeIndex).complete = true;
+                pending.pop();
+                continue;
+            }
+            var candidate = frame.candidates.get(frame.candidateIndex);
+            if (frame.inputIndex < 0) {
+                if (!candidate.secondaryOutputs.isEmpty() || !hasDeterministicCandidateFlags(candidate)
+                        || candidate.outputPerPattern <= 0 || simulationFirstCandidate && !hasVerifiedPatternSemantics(candidate)) {
+                    return false;
+                }
+                frame.inputIndex = 0;
+            }
+            if (frame.inputIndex == candidate.orderedInputs.size()) {
+                frame.nextCandidate();
+                continue;
+            }
+            var orderedInput = candidate.orderedInputs.get(frame.inputIndex++);
+            checkpoint(pauseCheckpoint);
+            if (orderedInput.reusable()) {
+                GraphReusableInput reusable = orderedInput.reusableInput;
+                if (reusable.mode != BoundaryInputMode.INVARIANT_REUSABLE
+                        || reusable.multiplier <= 0
+                        || reusable.child.molecularmanipulator$getAmount() != 1
+                        || validatedReusableInputs.put(
+                                reusable, Boolean.TRUE) == null
+                                && !validateSparseReusableTemplates(
+                                        reusable, inventory,
+                                        pauseCheckpoint)) {
+                    return false;
+                }
+                reusableKeys.put(
+                        reusable.child.molecularmanipulator$getWhat(), Boolean.TRUE);
+                continue;
+            }
 
-                GraphConsumableInput consumable = orderedInput.consumableInput;
-                if (consumable == null || consumable.multiplier <= 0) {
-                    states[nodeIndex] = 3;
+            GraphConsumableInput consumable = orderedInput.consumableInput;
+            if (consumable == null || consumable.multiplier <= 0) {
+                return false;
+            }
+            if (!consumableTemplates.containsKey(consumable)) {
+                List<InputTemplate> templates = snapshotSparseConsumableTemplates(
+                        graph.nodes.get(consumable.childIndex),
+                        consumable, inventory, pauseCheckpoint);
+                if (templates == null) {
                     return false;
                 }
-                if (!consumableTemplates.containsKey(consumable)) {
-                    List<InputTemplate> templates = snapshotSparseConsumableTemplates(
-                            graph.nodes.get(consumable.childIndex),
-                            consumable, inventory, pauseCheckpoint);
-                    if (templates == null) {
-                        states[nodeIndex] = 3;
-                        return false;
+                consumableTemplates.put(consumable, templates);
+                if (consumable.substituteInput) {
+                    for (InputTemplate template : templates) {
+                        templateKeys.put(template.key(), Boolean.TRUE);
                     }
-                    consumableTemplates.put(consumable, templates);
-                    if (consumable.substituteInput) {
-                        for (InputTemplate template : templates) {
-                            templateKeys.put(template.key(), Boolean.TRUE);
-                        }
-                    }
-                }
-                if (!collectSparseCapacitySubgraph(
-                                graph, consumable.childIndex,
-                                consumable.child, inventory,
-                                usedNodes, states, liveTerminalNodes,
-                                reusableKeys,
-                                consumableTemplates, templateKeys,
-                                validatedReusableInputs, pauseCheckpoint,
-                                simulationFirstCandidate)) {
-                    states[nodeIndex] = 3;
-                    return false;
                 }
             }
+            nodeIndex = consumable.childIndex;
+            occurrence = consumable.child;
+            enter = true;
         }
-        states[nodeIndex] = 2;
         return true;
     }
 
@@ -3212,7 +3218,7 @@ public final class AelisPlanner {
     }
 
     private static AelisSparseCapacitySolver.Candidate createSparseCapacityCandidate(
-            CompiledCandidate candidate, Map<AEKey, Integer> keyIndexes,
+            CompiledCandidate candidate, Map<AEKey, Integer> keyIndexes, Map<Integer, SparseNode> subgraph,
             IdentityHashMap<GraphConsumableInput, List<InputTemplate>> consumableTemplates) {
         var inputs = new AelisSparseCapacitySolver.Input[
                 candidate.orderedInputs.size()];
@@ -3229,6 +3235,8 @@ public final class AelisPlanner {
                         keyIndex, reusable.multiplier);
             } else {
                 GraphConsumableInput consumable = orderedInput.consumableInput;
+                var child = subgraph.get(consumable.childIndex);
+                if (child == null) return null;
                 if (consumable.substituteInput) {
                     List<InputTemplate> templates = consumableTemplates.get(consumable);
                     if (templates == null) {
@@ -3248,11 +3256,11 @@ public final class AelisPlanner {
                                         keyIndex, template.amount());
                     }
                     inputs[index] = AelisSparseCapacitySolver.Input.substitutable(
-                            consumable.childIndex, consumable.multiplier,
+                            child.index, consumable.multiplier,
                             modelTemplates);
                 } else {
                     inputs[index] = AelisSparseCapacitySolver.Input.consumable(
-                            consumable.childIndex, consumable.multiplier);
+                            child.index, consumable.multiplier);
                 }
             }
         }
@@ -4103,162 +4111,93 @@ public final class AelisPlanner {
         }
     }
 
-    private static boolean isBatchValidCandidateSubgraph(
-            Graph graph, CompiledCandidate candidate, byte[] states) {
-        if (!candidate.secondaryOutputs.isEmpty()
-                || candidate.outputPerPattern <= 0
-                || candidate.hasContainerItems
-                || candidate.limitsQuantity
-                || candidate.quantityFeedbackBatch) {
-            return false;
+    /** Cursor over ordered candidates and inputs. A child can suspend the parent between slots. */
+    private static final class CandidateCursor {
+        final int nodeIndex;
+        final List<CompiledCandidate> candidates;
+        int candidateIndex;
+        int inputIndex = -1;
+
+        CandidateCursor(int nodeIndex, List<CompiledCandidate> candidates) {
+            this.nodeIndex = nodeIndex;
+            this.candidates = candidates;
         }
-        for (OrderedGraphInput input : candidate.orderedInputs) {
-            // Even invariant remainders alter the slot-by-slot inventory seen
-            // by later inputs, so they are outside this aggregate proof.
+
+        void nextCandidate() {
+            candidateIndex++;
+            inputIndex = -1;
+        }
+    }
+
+    private static boolean isBatchValidCandidateSubgraph(Graph graph, CompiledCandidate candidate, byte[] states) {
+        return verifyCandidateSubgraph(graph, candidate, states, true);
+    }
+
+    private static boolean isDeterministicCandidateSubgraph(Graph graph, CompiledCandidate candidate, byte[] states) {
+        return verifyCandidateSubgraph(graph, candidate, states, false);
+    }
+
+    private static boolean verifyCandidateSubgraph(Graph graph, CompiledCandidate root, byte[] states, boolean batch) {
+        var pending = new ArrayDeque<CandidateCursor>();
+        pending.push(new CandidateCursor(-1, List.of(root)));
+        while (!pending.isEmpty()) {
+            var frame = pending.peek();
+            if (frame.candidateIndex == frame.candidates.size()) {
+                if (frame.nodeIndex >= 0) states[frame.nodeIndex] = 2;
+                pending.pop();
+                continue;
+            }
+            var candidate = frame.candidates.get(frame.candidateIndex);
+            if (frame.inputIndex < 0) {
+                if (batch ? !candidate.secondaryOutputs.isEmpty() || candidate.outputPerPattern <= 0
+                        || candidate.hasContainerItems || candidate.limitsQuantity || candidate.quantityFeedbackBatch
+                        : !hasDeterministicCandidateFlags(candidate)) return false;
+                frame.inputIndex = 0;
+            }
+            if (frame.inputIndex == candidate.orderedInputs.size()) {
+                frame.nextCandidate();
+                continue;
+            }
+            var input = candidate.orderedInputs.get(frame.inputIndex++);
             if (input.reusable()) {
+                var reusable = input.reusableInput;
+                if (batch || reusable.mode != BoundaryInputMode.INVARIANT_REUSABLE || reusable.multiplier <= 0
+                        || reusable.child.molecularmanipulator$getAmount() != 1) return false;
+                continue;
+            }
+            var consumable = input.consumableInput;
+            if (consumable == null || batch && (consumable.substituteInput || consumable.multiplier <= 0)) return false;
+            int index = consumable.childIndex;
+            if (index < 0 || index >= states.length) return false;
+            if (states[index] == 2) continue;
+            if (states[index] != 0) return false;
+            Node node = graph.nodes.get(index);
+            if (node.terminal || node.emitter) {
+                states[index] = 2;
+                continue;
+            }
+            boolean ordered = usesCompiledCandidateTrial(node);
+            if (ordered) {
+                if (!node.allCandidatesCompiled || node.compiledCandidates.isEmpty()
+                        || node.compiledCandidates.size() != node.candidatePatterns.size()
+                        || (batch ? node.barrier : !haveEqualCandidateOutputs(node.compiledCandidates))) return false;
+            } else if (node.barrier) {
+                if (batch || !AelisExecutionPolicy.isBinarySearchCompatibleNativeLeaf(node.barrierReason)) return false;
+                states[index] = 2;
+                continue;
+            } else if (batch) {
+                if (node.executionMode != ExecutionMode.PURE_FAST || node.hasContainerItems || node.limitsQuantity
+                        || !node.allCandidatesCompiled || node.candidatePatterns.size() != 1
+                        || node.compiledCandidates.size() != 1) return false;
+            } else if (node.compiledCandidates.isEmpty()
+                    || node.executionMode != ExecutionMode.PURE_FAST && !isInvariantReusableBoundary(node)) {
                 return false;
             }
-            GraphConsumableInput consumable = input.consumableInput;
-            if (consumable == null || consumable.substituteInput
-                    || consumable.multiplier <= 0
-                    || !isBatchValidNodeSubgraph(
-                            graph, consumable.childIndex, states)) {
-                return false;
-            }
+            states[index] = 1;
+            pending.push(new CandidateCursor(index, ordered && !batch ? node.compiledCandidates
+                    : List.of(node.compiledCandidates.getFirst())));
         }
         return true;
-    }
-
-    private static boolean isBatchValidNodeSubgraph(
-            Graph graph, int nodeIndex, byte[] states) {
-        if (nodeIndex < 0 || nodeIndex >= graph.nodes.size()) {
-            return false;
-        }
-        byte state = states[nodeIndex];
-        if (state == 2) {
-            return true;
-        }
-        if (state == 1 || state == 3) {
-            return false;
-        }
-        states[nodeIndex] = 1;
-
-        Node node = graph.nodes.get(nodeIndex);
-        boolean safe;
-        if (node.terminal || node.emitter) {
-            safe = true;
-        } else if (usesCompiledCandidateTrial(node)) {
-            // A nested ordered choice is admissible only when its complete
-            // ordered set was compiled and its first choice is itself batch
-            // valid. Runtime execution will use the same first-choice-first
-            // policy and remains enclosed by the outer child transaction.
-            safe = node.allCandidatesCompiled
-                    && !node.barrier
-                    && node.compiledCandidates.size()
-                            == node.candidatePatterns.size()
-                    && !node.compiledCandidates.isEmpty()
-                    && isBatchValidCandidateSubgraph(
-                            graph, node.compiledCandidates.getFirst(), states);
-        } else if (node.barrier
-                || node.executionMode != ExecutionMode.PURE_FAST
-                || node.hasContainerItems
-                || node.limitsQuantity
-                || !node.allCandidatesCompiled
-                || node.candidatePatterns.size() != 1
-                || node.compiledCandidates.size() != 1) {
-            // No native/ordered boundary is admitted. Binary-search-compatible
-            // leaves are not necessarily exchangeable across outer crafts.
-            safe = false;
-        } else {
-            safe = isBatchValidCandidateSubgraph(
-                    graph, node.compiledCandidates.getFirst(), states);
-        }
-        states[nodeIndex] = safe ? (byte) 2 : (byte) 3;
-        return safe;
-    }
-
-    private static boolean isDeterministicCandidateSubgraph(
-            Graph graph, CompiledCandidate candidate, byte[] states) {
-        if (!hasDeterministicCandidateFlags(candidate)) {
-            return false;
-        }
-        for (OrderedGraphInput input : candidate.orderedInputs) {
-            if (input.reusable()) {
-                GraphReusableInput reusable = input.reusableInput;
-                if (reusable.mode != BoundaryInputMode.INVARIANT_REUSABLE
-                        || reusable.multiplier <= 0
-                        || reusable.child.molecularmanipulator$getAmount() != 1) {
-                    return false;
-                }
-            } else if (!isDeterministicNodeSubgraph(
-                    graph, input.consumableInput.childIndex, states)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static boolean isDeterministicNodeSubgraph(
-            Graph graph, int nodeIndex, byte[] states) {
-        byte state = states[nodeIndex];
-        if (state == 2) {
-            return true;
-        }
-        if (state == 1 || state == 3) {
-            return false;
-        }
-        states[nodeIndex] = 1;
-
-        Node node = graph.nodes.get(nodeIndex);
-        boolean deterministic;
-        if (node.terminal || node.emitter) {
-            deterministic = true;
-        } else if (usesCompiledCandidateTrial(node)) {
-            deterministic = node.allCandidatesCompiled
-                    && node.compiledCandidates.size() == node.candidatePatterns.size()
-                    && haveEqualCandidateOutputs(node.compiledCandidates);
-            if (deterministic) {
-                for (CompiledCandidate candidate : node.compiledCandidates) {
-                    if (!isDeterministicCandidateSubgraph(
-                            graph, candidate, states)) {
-                        deterministic = false;
-                        break;
-                    }
-                }
-            }
-        } else if (node.barrier) {
-            // These native leaves remain monotonic for consumable inputs. Each
-            // binary-search probe already runs in a child transaction, so AE2
-            // still owns their secondary-output and quantity-limit semantics.
-            deterministic = AelisExecutionPolicy
-                    .isBinarySearchCompatibleNativeLeaf(node.barrierReason);
-        } else if (node.compiledCandidates.isEmpty()
-                || !hasDeterministicCandidateFlags(
-                        node.compiledCandidates.getFirst())
-                || node.executionMode != ExecutionMode.PURE_FAST
-                        && !isInvariantReusableBoundary(node)) {
-            deterministic = false;
-        } else {
-            deterministic = true;
-            for (OrderedGraphInput input : node.orderedInputs) {
-                if (input.reusable()) {
-                    GraphReusableInput reusable = input.reusableInput;
-                    if (reusable.mode != BoundaryInputMode.INVARIANT_REUSABLE
-                            || reusable.multiplier <= 0
-                            || reusable.child.molecularmanipulator$getAmount() != 1) {
-                        deterministic = false;
-                        break;
-                    }
-                } else if (!isDeterministicNodeSubgraph(
-                        graph, input.consumableInput.childIndex, states)) {
-                    deterministic = false;
-                    break;
-                }
-            }
-        }
-
-        states[nodeIndex] = deterministic ? (byte) 2 : (byte) 3;
-        return deterministic;
     }
 
     private static boolean haveEqualCandidateOutputs(
@@ -4351,8 +4290,10 @@ public final class AelisPlanner {
         var result = new IdentityHashMap<CraftingTreeProcess, Boolean>();
         visitBuiltProcesses(root, process -> {
             checkInterrupted();
-            result.put(process, ((AelisCraftingTreeProcessBridge) process)
-                    .molecularmanipulator$isPossible());
+            // AE2 initializes every process to true, including lazily expanded branches.
+            if (!((AelisCraftingTreeProcessBridge) process).molecularmanipulator$isPossible()) {
+                result.put(process, false);
+            }
         });
         return result;
     }
@@ -4396,16 +4337,19 @@ public final class AelisPlanner {
     private static void restorePossibleStates(CraftingTreeNode root,
             IdentityHashMap<CraftingTreeProcess, Boolean> snapshot) {
         visitBuiltProcesses(root, process -> {
-            Boolean previous = snapshot.get(process);
-            ((AelisCraftingTreeProcessBridge) process)
-                    .molecularmanipulator$setPossible(previous == null || previous);
+            var bridge = (AelisCraftingTreeProcessBridge) process;
+            if (!bridge.molecularmanipulator$isPossible() && snapshot.getOrDefault(process, true)) {
+                bridge.molecularmanipulator$setPossible(true);
+            }
         });
         // Recovery proofs may reference a structurally equivalent occurrence
         // outside the canonical root walk. Restore every captured identity as
         // well so speculative state can never escape its transaction.
         for (var entry : snapshot.entrySet()) {
-            ((AelisCraftingTreeProcessBridge) entry.getKey())
-                    .molecularmanipulator$setPossible(entry.getValue());
+            var bridge = (AelisCraftingTreeProcessBridge) entry.getKey();
+            if (bridge.molecularmanipulator$isPossible() != entry.getValue()) {
+                bridge.molecularmanipulator$setPossible(entry.getValue());
+            }
         }
     }
 
@@ -6051,7 +5995,9 @@ public final class AelisPlanner {
             int rootIndex = intern(root, RecipeContext.ROOT);
             nodes.get(rootIndex).reachable = true;
             inspectPendingNodes();
-            var cyclicRegions = assignLocalCyclicRegions(nodes, craftingService, this);
+            boolean allDependenciesInPrimaryGraph = primaryGraphCoversAllDependencies();
+            var cyclicRegions = allDependenciesInPrimaryGraph ? List.<LocalCyclicRegion>of()
+                    : assignLocalCyclicRegions(nodes, craftingService, this);
 
             validateFixedRemainderIsolation();
             validateReusableGraphConflicts();
@@ -6093,9 +6039,33 @@ public final class AelisPlanner {
                 }
             }
             graph.restoredTreeNodes = restoredTreeNodes;
-            prepareGlobalCyclicModel(graph, this::checkBudget);
+            if (allDependenciesInPrimaryGraph) {
+                // The successful topological sort above proved this material graph acyclic.
+                graph.cyclicModelPrepared = true;
+            } else {
+                prepareGlobalCyclicModel(graph, this::checkBudget);
+            }
             checkBudget();
             return graph;
+        }
+
+        private boolean primaryGraphCoversAllDependencies() throws InterruptedException, Fallback {
+            // One node per material makes the node-level topological proof valid for material keys.
+            if (keyContextBehaviors.size() != nodes.size() || orderedChoiceCount != 0
+                    || hasReusableInputs || hasSubstituteInputs) return false;
+            for (var node : nodes) {
+                checkBudget();
+                if (!node.reachable || node.barrier || node.emitter) return false;
+                if (node.terminal) {
+                    // AE2 may hide a cycle-closing candidate on this particular occurrence.
+                    if (craftingService != null && !craftingService.getCraftingFor(node.key).isEmpty()) return false;
+                } else if (!node.allCandidatesCompiled || node.compiledCandidates.size() != 1
+                        || node.candidatePatterns.size() != 1 || node.limitsQuantity || node.hasContainerItems
+                        || !node.secondaryOutputs.isEmpty()) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private void inspectPendingNodes() throws Fallback, ContextSplit, InterruptedException {
@@ -6208,42 +6178,34 @@ public final class AelisPlanner {
          */
         private void validateReusableGraphConflicts()
                 throws Fallback, InterruptedException {
+            // Snapshot only structural keys, in the original order (including duplicates).
+            // Third-party predicates still see the live level for each individual slot.
+            List<AEKey> graphKeys = null;
             for (Node owner : nodes) {
-                if (!owner.reachable || owner.reusableInputs.isEmpty()) {
-                    continue;
-                }
-                for (GraphReusableInput reusableInput : owner.reusableInputs) {
-                    for (Node graphNode : nodes) {
-                        if (!graphNode.reachable) {
-                            continue;
+                if (!owner.reachable || owner.reusableInputs.isEmpty()) continue;
+                if (graphKeys == null) {
+                    graphKeys = new ArrayList<>();
+                    for (Node node : nodes) {
+                        checkBudget();
+                        if (!node.reachable) continue;
+                        graphKeys.add(node.key);
+                        for (var candidate : node.compiledCandidates) {
+                            for (var slot : candidate.orderedInputs) {
+                                if (!slot.reusable() && slot.consumableInput.remainderKey != null) {
+                                    graphKeys.add(slot.consumableInput.remainderKey);
+                                }
+                            }
+                            for (var output : candidate.secondaryOutputs) graphKeys.add(output.what());
                         }
+                    }
+                }
+                for (var reusable : owner.reusableInputs) {
+                    var level = reusable.child.molecularmanipulator$getLevel();
+                    for (var key : graphKeys) {
                         checkBudget();
                         try {
-                            if (reusableInput.input.isValid(
-                                    graphNode.key,
-                                    reusableInput.child.molecularmanipulator$getLevel())) {
-                                throw new Fallback("reusable_candidate_graph_conflict");
-                            }
-                            for (CompiledCandidate candidate : graphNode.compiledCandidates) {
-                                for (OrderedGraphInput input : candidate.orderedInputs) {
-                                    if (!input.reusable()
-                                            && input.consumableInput.remainderKey != null
-                                            && reusableInput.input.isValid(
-                                                    input.consumableInput.remainderKey,
-                                                    reusableInput.child.molecularmanipulator$getLevel())) {
-                                        throw new Fallback("reusable_candidate_graph_conflict");
-                                    }
-                                }
-                                for (GenericStack output : candidate.secondaryOutputs) {
-                                    if (reusableInput.input.isValid(output.what(),
-                                            reusableInput.child.molecularmanipulator$getLevel())) {
-                                        throw new Fallback("reusable_candidate_graph_conflict");
-                                    }
-                                }
-                            }
-                        } catch (Fallback fallback) {
-                            throw fallback;
-                        } catch (RuntimeException exception) {
+                            if (reusable.input.isValid(key, level)) throw new Fallback("reusable_candidate_graph_conflict");
+                        } catch (RuntimeException invalid) {
                             throw new Fallback("reusable_candidate_validation_error");
                         }
                     }
@@ -7525,7 +7487,7 @@ public final class AelisPlanner {
             }
             RecipeContext left = this;
             RecipeContext right = other;
-            while (left.depth > 0) {
+            while (left != right && left.depth > 0) {
                 if (!left.key.equals(right.key)) {
                     return false;
                 }

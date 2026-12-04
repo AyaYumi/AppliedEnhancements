@@ -22,7 +22,7 @@ import appeng.util.ConfigMenuInventory;
 import com.appliedenhancements.Config;
 
 final class LongInterfaceInventory extends ConfigInventory {
-    static final int SLOTS = 9;
+    static final int SLOTS = 18;
 
     LongInterfaceInventory(Mode mode, @Nullable AEKeySlotFilter filter, Runnable onChange) {
         super(AEKeyTypes.getAll(), filter, mode, SLOTS, onChange, true);

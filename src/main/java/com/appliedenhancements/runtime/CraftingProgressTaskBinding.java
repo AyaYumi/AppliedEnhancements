@@ -22,6 +22,7 @@ public final class CraftingProgressTaskBinding {
         current = null;
         if (previous != null) {
             previous.cancel();
+            previous.cancelFuture();
         }
     }
 }

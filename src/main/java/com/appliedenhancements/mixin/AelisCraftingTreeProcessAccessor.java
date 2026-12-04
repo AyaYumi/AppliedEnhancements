@@ -1,11 +1,10 @@
 package com.appliedenhancements.mixin;
 
 import appeng.api.crafting.IPatternDetails;
-import appeng.crafting.CraftBranchFailure;
 import appeng.crafting.CraftingTreeNode;
 import appeng.crafting.CraftingTreeProcess;
-import appeng.crafting.inv.CraftingSimulationState;
 import com.github.appliedenhancements.integration.ae2.AelisCraftingTreeProcessBridge;
+import com.github.appliedenhancements.crafting.aelis.AelisTreeTraversal;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 import org.spongepowered.asm.mixin.gen.Invoker;
@@ -13,7 +12,11 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 import java.util.Map;
 
 @Mixin(value = CraftingTreeProcess.class, remap = false)
-public interface AelisCraftingTreeProcessAccessor extends AelisCraftingTreeProcessBridge {
+public interface AelisCraftingTreeProcessAccessor extends AelisCraftingTreeProcessBridge,
+        AelisTreeTraversal.ParentProcess {
+    @Override @Accessor("parent")
+    CraftingTreeNode aelis$parentNode();
+
     @Override
     @Accessor("details")
     IPatternDetails molecularmanipulator$getDetails();
@@ -37,11 +40,6 @@ public interface AelisCraftingTreeProcessAccessor extends AelisCraftingTreeProce
     @Override
     @Accessor("possible")
     void molecularmanipulator$setPossible(boolean possible);
-
-    @Override
-    @Invoker("request")
-    void molecularmanipulator$request(CraftingSimulationState inventory,
-            long patternTimes) throws CraftBranchFailure, InterruptedException;
 
     @Override
     @Invoker("hasMultiplePaths")

@@ -9,4 +9,7 @@ package com.appliedenhancements.api;
  */
 public interface AelisCpuExecutionOwner {
     boolean aelis$ownsExecution();
+
+    /** True while the host accounts for synchronous returns around this native provider push. */
+    default boolean aelis$ownsNativeReturnReservation() { return false; }
 }

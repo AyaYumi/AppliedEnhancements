@@ -1,0 +1,15 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "has_export_bus": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": { "items": [{ "items": "ae2:export_bus" }] }
+    },
+    "has_the_recipe": {
+      "trigger": "minecraft:recipe_unlocked",
+      "conditions": { "recipe": "appliedenhancements:enhanced_export_bus" }
+    }
+  },
+  "requirements": [["has_export_bus", "has_the_recipe"]],
+  "rewards": { "recipes": ["appliedenhancements:enhanced_export_bus"] }
+}

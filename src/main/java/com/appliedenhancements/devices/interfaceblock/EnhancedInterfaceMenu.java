@@ -12,12 +12,16 @@ import net.minecraft.world.item.ItemStack;
 import appeng.api.config.Actionable;
 import appeng.api.stacks.AEItemKey;
 import appeng.menu.SlotSemantics;
+import appeng.menu.guisync.GuiSync;
+import com.appliedenhancements.devices.TransferHost;
+import com.appliedenhancements.devices.TransferSettings;
+import com.appliedenhancements.devices.TransferMenu;
 import appeng.menu.implementations.InterfaceMenu;
 import appeng.menu.implementations.MenuTypeBuilder;
 
 import com.appliedenhancements.AppliedEnhancements;
 
-public final class EnhancedInterfaceMenu extends InterfaceMenu {
+public final class EnhancedInterfaceMenu extends InterfaceMenu implements TransferMenu {
     public static final MenuType<EnhancedInterfaceMenu> TYPE = MenuTypeBuilder
             .create(EnhancedInterfaceMenu::new, EnhancedInterfaceBlockEntity.class)
             .buildUnregistered(AppliedEnhancements.id("enhanced_interface"));
@@ -25,6 +29,43 @@ public final class EnhancedInterfaceMenu extends InterfaceMenu {
     private EnhancedInterfaceMenu(MenuType<EnhancedInterfaceMenu> type, int id, Inventory inventory,
             EnhancedInterfaceBlockEntity host) {
         super(type, id, inventory, host);
+        transferValues = host.transferSettings();
+        activity = host.activeTransfers();
+        registerClientAction("editTransfer", TransferSettings.Edit.class, this::editTransfer);
+    }
+
+    @GuiSync(120) public TransferSettings transferValues = TransferSettings.DEFAULT;
+    @GuiSync(121) public int activity;
+    @GuiSync(122) public int outputFaces;
+
+    @Override
+    public TransferSettings transferValues() { return transferValues; }
+    @Override
+    public TransferSettings.Kind kind() { return ((TransferHost) getHost()).transferKind(); }
+    @Override
+    public int activity() { return activity; }
+
+    @Override
+    public void editTransfer(TransferSettings.Edit edit) {
+        if (isClientSide()) {
+            transferValues = transferValues.with(edit, kind());
+            sendClientAction("editTransfer", edit);
+        } else if (stillValid(getPlayer())) {
+            var host = (TransferHost) getHost();
+            var updated = host.transferSettings().with(edit, kind());
+            if (!updated.equals(host.transferSettings())) host.setTransferSettings(updated);
+        }
+    }
+
+    @Override
+    public void broadcastChanges() {
+        if (isServerSide()) {
+            var host = (EnhancedInterfaceBlockEntity) getHost();
+            transferValues = host.transferSettings();
+            activity = host.activeTransfers();
+            outputFaces = host.getInterfaceLogic().automation.outputFaces();
+        }
+        super.broadcastChanges();
     }
 
     @Override
@@ -34,7 +75,7 @@ public final class EnhancedInterfaceMenu extends InterfaceMenu {
             return;
         }
         var config = getHost().getConfig();
-        if (configSlot >= 0 && configSlot < config.size()) {
+        if (stillValid(getPlayer()) && configSlot >= 0 && configSlot < config.size()) {
             var request = config.getStack(configSlot);
             if (request != null) {
                 EnhancedInterfaceStockMenu.open((ServerPlayer) getPlayer(), getLocator(), configSlot, request);

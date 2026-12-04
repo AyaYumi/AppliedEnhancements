@@ -9,7 +9,6 @@ import com.github.appliedenhancements.integration.ae2.CraftingCalculationProgres
 import com.appliedenhancements.network.ServerConfigSyncState;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPath;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPathMenuBridge;
-import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
@@ -27,13 +26,17 @@ public abstract class CraftConfirmScreenMixin {
     private Component appliedenhancements$appendCalculationPath(Component title) {
         var screen = (CraftConfirmScreen) (Object) this;
         var plan = screen.getMenu().getPlan();
-        if (ServerConfigSyncState.isProgressDisplayEnabled()
-                && plan == null
+        if (plan == null
                 && screen.getMenu() instanceof CraftingCalculationProgressMenuBridge progressBridge) {
             var progress = progressBridge.molecularmanipulator$getCalculationProgress();
-            if (progress.phase() != CraftingCalculationProgressPhase.IDLE
-                    && progress.path() == AelisCalculationPath.AELIS) {
-                return appliedenhancements$progressTitle(progress);
+            if (progress.phase() == CraftingCalculationProgressPhase.FAILED)
+                return Component.translatable("gui.appliedenhancements.plan.failed");
+            if (progress.phase() == CraftingCalculationProgressPhase.CANCELLED)
+                return Component.translatable("gui.appliedenhancements.plan.cancelled");
+            if (progress.phase() == CraftingCalculationProgressPhase.COMPLETED)
+                return Component.translatable("gui.appliedenhancements.plan.receiving");
+            if (progress.active() && ServerConfigSyncState.isProgressDisplayEnabled()) {
+                return CraftingPathPresentation.progressTitle(progress);
             }
         }
         if (plan == null
@@ -56,7 +59,7 @@ public abstract class CraftConfirmScreenMixin {
                         "gui.appliedenhancements.calculation_result.title_timed",
                         pathLabel,
                         appliedenhancements$formatPlanBytes(plan.getUsedBytes(), bridge),
-                        appliedenhancements$formatDuration(progress.elapsedMillis()));
+                        CraftingPathPresentation.formatDuration(progress.elapsedMillis()));
             }
         }
         return Component.translatable(
@@ -86,8 +89,7 @@ public abstract class CraftConfirmScreenMixin {
             return;
         }
         var progress = bridge.molecularmanipulator$getCalculationProgress();
-        if (progress.phase() == CraftingCalculationProgressPhase.IDLE
-                || progress.path() != AelisCalculationPath.AELIS) {
+        if (progress.phase() == CraftingCalculationProgressPhase.IDLE) {
             return;
         }
 
@@ -127,51 +129,6 @@ public abstract class CraftConfirmScreenMixin {
         }
     }
 
-    private static Component appliedenhancements$progressTitle(
-            CraftingCalculationProgressSnapshot progress) {
-        Component engine = Component.translatable(
-                "gui.appliedenhancements.calculation_progress.engine.aelis")
-                .withStyle(ChatFormatting.GREEN);
-        Component phase = Component.translatable(
-                "gui.appliedenhancements.calculation_progress.phase."
-                        + appliedenhancements$phaseKey(progress.phase()));
-        String elapsed = appliedenhancements$formatDuration(progress.elapsedMillis());
-
-        if (progress.hasKnownTotal()) {
-            return Component.translatable(
-                    "gui.appliedenhancements.calculation_progress.title_known",
-                    engine,
-                    phase,
-                    appliedenhancements$formatCompact(progress.completedUnits()),
-                    appliedenhancements$formatCompact(progress.totalUnits()),
-                    elapsed);
-        }
-        return Component.translatable(
-                "gui.appliedenhancements.calculation_progress.title_unknown",
-                engine,
-                phase,
-                appliedenhancements$formatCompact(Math.max(
-                        progress.processedSteps(), progress.discoveredNodes())),
-                elapsed);
-    }
-
-    private static String appliedenhancements$phaseKey(
-            CraftingCalculationProgressPhase phase) {
-        return switch (phase) {
-            case IDLE -> "idle";
-            case QUEUED -> "queued";
-            case WAITING_SLOT -> "waiting_slot";
-            case PREPARING -> "preparing";
-            case AELIS_COMPILING -> "aelis_compiling";
-            case AELIS_EXECUTING -> "aelis_executing";
-            case AE2_CALCULATING -> "ae2_calculating";
-            case BUILDING_PLAN -> "building_plan";
-            case COMPLETED -> "completed";
-            case CANCELLED -> "cancelled";
-            case FAILED -> "failed";
-        };
-    }
-
     private static int appliedenhancements$progressColor(
             CraftingCalculationProgressSnapshot progress) {
         if (progress.phase() == CraftingCalculationProgressPhase.FAILED) {
@@ -181,32 +138,5 @@ public abstract class CraftConfirmScreenMixin {
             return 0xFF777777;
         }
         return 0xFF55FF55;
-    }
-
-    private static String appliedenhancements$formatCompact(long value) {
-        if (value < 1_000) {
-            return Long.toString(value);
-        }
-        String[] suffixes = { "K", "M", "B", "T", "Q" };
-        double scaled = value;
-        int suffix = -1;
-        while (scaled >= 1_000 && suffix + 1 < suffixes.length) {
-            scaled /= 1_000.0;
-            suffix++;
-        }
-        String number = scaled >= 100 || scaled == Math.rint(scaled)
-                ? "%.0f".formatted(scaled)
-                : "%.1f".formatted(scaled);
-        return number + suffixes[suffix];
-    }
-
-    private static String appliedenhancements$formatDuration(long elapsedMillis) {
-        if (elapsedMillis < 1_000) {
-            return elapsedMillis + "ms";
-        }
-        if (elapsedMillis < 10_000) {
-            return "%.1fs".formatted(elapsedMillis / 1_000.0);
-        }
-        return elapsedMillis / 1_000 + "s";
     }
 }

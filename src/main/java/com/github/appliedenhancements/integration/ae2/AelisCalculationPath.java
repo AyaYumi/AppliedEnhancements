@@ -16,6 +16,10 @@ public enum AelisCalculationPath {
         return networkId;
     }
 
+    public boolean isAelisAttempt() {
+        return this == AELIS || this == AE2_FALLBACK;
+    }
+
     public static AelisCalculationPath fromNetworkId(int networkId) {
         return switch (networkId) {
             case 0 -> AE2_NATIVE;

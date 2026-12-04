@@ -162,7 +162,9 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
         if (appliedenhancements$insideExecuteCrafting) return 0;
         appliedenhancements$insideExecuteCrafting = true;
         try {
-            return appliedenhancements$pass != null
+            return appliedenhancements$pass != null || appliedenhancements$dispatchDepth == 1
+                    && AelisCycleDispatchScope.currentRuntime() == appliedenhancements$cycleRuntime
+                    && AelisJobBatchDispatch.externallyOwned(cluster, this)
                     ? original.call(maxPatterns, craftingService, energyService, level)
                     : appliedenhancements$runDispatch(level, original, maxPatterns, craftingService, energyService, level);
         } finally {
@@ -307,7 +309,9 @@ public abstract class CraftingCpuLogicBatchMixin implements NativeCycleTickDispa
             boolean nativeJob = batch != null && appliedenhancements$cycleRuntime == null
                     && !AelisJobBatchDispatch.externallyOwned(cluster, this);
             boolean pushed;
-            if ((appliedenhancements$cycleRuntime != null || nativeJob) && completionJob != null) {
+            boolean hostReserves = this instanceof com.appliedenhancements.api.AelisCpuExecutionOwner owner
+                    && owner.aelis$ownsNativeReturnReservation();
+            if ((appliedenhancements$cycleRuntime != null || nativeJob) && completionJob != null && !hostReserves) {
                 var waiting = ((ExecutingCraftingJobCycleAccessor) completionJob).appliedenhancements$getWaitingFor().list;
                 var reserved = NativeCpuReturnReservation.reserve(waiting, expectedOutputs, expectedContainers);
                 if (reserved == null) return false;

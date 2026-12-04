@@ -75,8 +75,8 @@ reference. [Configuration](CONFIGURATION.md)
 ## Review a crafting plan
 
 With AELIS enabled, its confirmation screen opens while the plan is being
-calculated. AELIS results stay on that screen. Results from native AE2 or an
-external planner return to the original confirmation view.
+calculated. Its material list stays open after a fallback and shows “AE2 compatibility”.
+Orders planned directly by AE2 or an external planner use the original confirmation view.
 
 ### Material list and crafting tree
 
@@ -91,17 +91,20 @@ to follow the recipes and their inputs.
 - Click a card to select it. When the window has room, the right-hand panel shows
   the item, quantity details and direct inputs. Scroll over that panel to read
   the rest, or click an input to locate its card.
-- Use the search field and filters to find materials. Dashed connections indicate
-  alternative inputs.
+- Use search and filters to find materials. Press **Enter** in the tree search
+  to jump to a match, or **Shift + Enter** to go to the previous one. At low
+  zoom the tree shows an overview; click a node to zoom in. Dashed connections
+  on the detailed map indicate alternative inputs.
 - Click **Fullscreen** for more room. Press **Esc** to return to the confirmation
   screen.
 
 The **cyclic** amount is the part of the total crafted quantity produced through
 a recipe loop. Hover over an item to read its full quantities.
 
-The tree displays up to **512 material nodes and 2048 connections**. If the
-screen reports that the tree has reached its limit, switch to **Materials** for
-the complete summary.
+The tree can display up to **16,384 distinct materials and 65,536 connections**.
+Distinct item variants count separately; ordering more of the same item does not
+add nodes. If the tree is incomplete, switch to **Materials** for the complete
+quantity summary.
 
 ### Missing materials and open confirmations
 
@@ -140,6 +143,11 @@ actions. JEI controls permission for its give-item action.
 
 Find the **Enhanced ME Interface**, **Enhanced ME Import Bus** and
 **Enhanced ME Export Bus** in the AE2 creative tab.
+To craft one, place the corresponding AE2 device in the center, Fluix Crystals in the four corners, and Engineering Processors to the left and right. Put Capacity Cards above and below the interface, or Acceleration Cards above and below either bus.
+
+Open **Transfer Intervals** in the left toolbar to set the probe and work intervals for each direction. By default, the device probes every 20 ticks, retries after 1 tick when it moves resources, and returns to probing on the first unsuccessful transfer. Use equal intervals for a fixed rate. Press Enter or leave the field to apply a value.
+
+The enhanced interface has two rows of nine stock configurations. Select **Auto-Pull** in the left toolbar to choose which adjacent machines can supply ME storage. The gear above each configured resource sets its stock amount and its own auto-eject faces. In both selectors the center is the machine's front and the lower right is its back. Select the same face in both to allow both directions. New configurations start with all faces off.
 
 Each device has its own setting under `[enhanced_me]`. The default is
 `9223372036854775807` for each interface slot and each bus work cycle. Actual
@@ -151,11 +159,10 @@ reference. [Enhanced ME devices](CONFIGURATION.md#enhanced-me-devices)
 
 ## Giant TNT
 
-1. Get the block with `/give @s appliedenhancements:giant_tnt`.
-2. Place it and right-click its base to open the settings panel.
-3. Set the X, Y and Z edge lengths to **16–80 blocks each**, then save.
-4. Use flint and steel or send a new redstone pulse to start the **four-second
-   fuse**.
+1. Place TNT in the four corners and center of a crafting table, with AE2 Tiny TNT in the four remaining slots, to craft one Giant TNT. You can also find it in the AE2 creative tab.
+2. Place it and right-click any face to open the settings panel.
+3. Drag the sliders to set the X, Y and Z edge lengths to **16–80 blocks each**. Closing the panel saves the size. Click **Preview** to see the orange outline update as you drag. It stays visible after closing the panel. Click **Hide Preview** on the same Giant TNT to turn it off. Each player's preview setting is saved separately.
+4. Use flint and steel or send a new redstone pulse to start the **four-second fuse**. The block flashes white and emits sparks and smoke. The blast deals no direct damage or knockback to players.
 
 Redstone uses the permissions of the player who saved the settings. Flint and
 steel uses the igniter's permissions. That player must stay online in the same

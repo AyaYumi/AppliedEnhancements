@@ -19,6 +19,8 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.items.IItemHandler;
 
+import com.appliedenhancements.devices.TransferHost;
+import com.appliedenhancements.devices.TransferSettings;
 import appeng.api.config.Actionable;
 import appeng.api.inventories.InternalInventory;
 import appeng.api.networking.GridHelper;
@@ -35,7 +37,7 @@ import appeng.menu.MenuOpener;
 import appeng.menu.locator.MenuHostLocator;
 import appeng.util.SettingsFrom;
 
-public final class EnhancedInterfaceBlockEntity extends AENetworkedBlockEntity implements InterfaceLogicHost {
+public final class EnhancedInterfaceBlockEntity extends AENetworkedBlockEntity implements InterfaceLogicHost, TransferHost {
     private static final String PACKED_STOCK = "appliedenhancements:interface_stock";
     private static final IGridNodeListener<EnhancedInterfaceBlockEntity> NODE_LISTENER = new BlockEntityNodeListener<>() {
         @Override
@@ -82,6 +84,19 @@ public final class EnhancedInterfaceBlockEntity extends AENetworkedBlockEntity i
     @Override
     public EnhancedInterfaceLogic getInterfaceLogic() {
         return logic;
+    }
+
+    @Override
+    public TransferSettings.Kind transferKind() { return TransferSettings.Kind.INTERFACE; }
+    @Override
+    public TransferSettings transferSettings() { return logic.automation.settings(); }
+    @Override
+    public int activeTransfers() { return logic.automation.active(); }
+    @Override
+    public void setTransferSettings(TransferSettings settings) {
+        logic.automation.configure(settings);
+        saveChanges();
+        getMainNode().ifPresent((grid, node) -> grid.getTickManager().alertDevice(node));
     }
 
     public IItemHandler getItemHandler() {
@@ -139,7 +154,7 @@ public final class EnhancedInterfaceBlockEntity extends AENetworkedBlockEntity i
             var packed = new CompoundTag();
             logic.writeInventories(packed, getLevel().registryAccess());
             if (!packed.isEmpty()) {
-                var data = new CompoundTag();
+                var data = builder.build().getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
                 data.put(PACKED_STOCK, packed);
                 builder.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
             }
@@ -151,8 +166,9 @@ public final class EnhancedInterfaceBlockEntity extends AENetworkedBlockEntity i
         super.importSettings(mode, input, player);
         if (mode == SettingsFrom.DISMANTLE_ITEM && getLevel() != null) {
             var data = input.get(DataComponents.CUSTOM_DATA);
-            if (data != null && data.getUnsafe().contains(PACKED_STOCK)) {
-                logic.readInventories(data.getUnsafe().getCompound(PACKED_STOCK), getLevel().registryAccess());
+            if (data != null) {
+                var tag = data.copyTag();
+                if (tag.contains(PACKED_STOCK)) logic.readInventories(tag.getCompound(PACKED_STOCK), getLevel().registryAccess());
             }
         }
     }

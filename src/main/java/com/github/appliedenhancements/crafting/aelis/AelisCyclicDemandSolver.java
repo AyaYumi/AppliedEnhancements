@@ -238,7 +238,8 @@ final class AelisCyclicDemandSolver<K, V> {
     static <K, V> Result<K, V> solve(Model<K, V> model, Map<K, BigInteger> demands,
             Map<K, BigInteger> available, Limits limits) throws InterruptedException {
         checkInterrupted();
-        return new AelisCyclicDemandSolver<>(model, limits).solveChecked(
+        var solver = new AelisCyclicDemandSolver<>(model, limits);
+        return solver.solveChecked(
                 copyNonNegative(demands, "demand", AelisCyclicDemandSolver::checkInterrupted),
                 copyNonNegative(available, "available", AelisCyclicDemandSolver::checkInterrupted));
     }
@@ -394,7 +395,8 @@ final class AelisCyclicDemandSolver<K, V> {
             }
             // Other choices can add consumption, but cannot supply this key.
             // Existing stock already cannot meet demand, even before those inputs.
-            if (initialRequired[index].signum() > 0 && indexed.effectiveOutput.signum() <= 0) {
+            if (indexed.effectiveOutput.signum() <= 0 && requiresNonGrowingOutput(
+                    index, initialRequired, indexedSelection)) {
                 continue;
             }
             selected[index] = variant;
@@ -409,6 +411,24 @@ final class AelisCyclicDemandSolver<K, V> {
             }
         }
         return null;
+    }
+
+    /** Each already chosen producer must cover at least its initial deficit. Its
+     * non-self inputs add unavoidable demand; later choices cannot supply this output. */
+    private static boolean requiresNonGrowingOutput(int index, BigInteger[] initial, IndexedVariant[] prefix) {
+        BigInteger required = initial[index];
+        if (required.signum() > 0) return true;
+        for (int i = 0; i < index; i++) {
+            var producer = prefix[i];
+            if (producer == null || initial[i].signum() <= 0 || producer.effectiveOutput.signum() <= 0) continue;
+            for (var edge : producer.consumers) {
+                if (edge.keyIndex == index) {
+                    required = required.add(edge.amount.multiply(ceilDivide(initial[i], producer.effectiveOutput)));
+                    if (required.signum() > 0) return true;
+                }
+            }
+        }
+        return false;
     }
 
     private ComponentPlan<K, V> solveSelection(
@@ -618,9 +638,20 @@ final class AelisCyclicDemandSolver<K, V> {
             minimumBalance.put(key, value(available, key));
         }
 
-        while (java.util.Arrays.stream(remaining).anyMatch(value -> value.signum() > 0)) {
+        int unfinished = 0;
+        for (var count : remaining) if (count.signum() > 0) unfinished++;
+        ScheduleWindow<K> window = null;
+        int windowSize = 1;
+        while (unfinished > 0) {
             if (!checkpoint()) {
                 return null;
+            }
+            // Short orders stay on the ordinary greedy path. Brent-style growing
+            // windows need a single inventory snapshot even for a long transient.
+            if (size > 1 && executionSchedule.size() >= 32 && (window == null
+                    || executionSchedule.size() - window.start >= windowSize)) {
+                windowSize = windowSize >= Integer.MAX_VALUE / 2 ? Integer.MAX_VALUE : windowSize * 2;
+                window = new ScheduleWindow<>(executionSchedule.size(), component, balance, missing, remaining);
             }
             int selectedPattern = -1;
             BigInteger selectedBatch = ZERO;
@@ -631,6 +662,7 @@ final class AelisCyclicDemandSolver<K, V> {
                 }
                 BigInteger capacity = remaining[pattern];
                 Variant<K, V> variant = selected[pattern];
+                int limitingKey = -1;
                 for (DemandEdge input : internalInputs.get(pattern)) {
                     checkInterrupted();
                     K key = component.get(input.keyIndex);
@@ -642,9 +674,16 @@ final class AelisCyclicDemandSolver<K, V> {
                         // supports the entire remaining self-feedback batch.
                         continue;
                     }
-                    capacity = capacity.min(
-                            value(balance, key).divide(inputAmount));
+                    var bound = value(balance, key).divide(inputAmount);
+                    if (bound.compareTo(capacity) < 0) {
+                        capacity = bound;
+                        limitingKey = input.keyIndex;
+                    }
+                    if (capacity.signum() == 0) break;
                 }
+                // One fixed blocking input suffices for each skipped recipe; for
+                // the chosen batch its tight input bound must stay fixed as well.
+                if (window != null && limitingKey >= 0) window.fixed[limitingKey] = true;
                 if (capacity.signum() > 0) {
                     selectedPattern = pattern;
                     selectedBatch = capacity;
@@ -673,6 +712,7 @@ final class AelisCyclicDemandSolver<K, V> {
                         BigInteger shortfall = input.amount.subtract(value(balance, key));
                         if (shortfall.signum() > 0) {
                             deficit = deficit.add(shortfall);
+                            if (window != null) window.fixed[input.keyIndex] = true;
                         }
                     }
                     if (cheapest == null || deficit.compareTo(cheapest) < 0) {
@@ -732,8 +772,85 @@ final class AelisCyclicDemandSolver<K, V> {
             }
             remaining[selectedPattern] =
                     remaining[selectedPattern].subtract(selectedBatch);
+            if (remaining[selectedPattern].signum() == 0) {
+                unfinished--;
+                window = null;
+                windowSize = 1;
+            } else if (window != null) {
+                BigInteger repeats = window.repetitions(component, balance, remaining);
+                if (repeats.signum() > 0) {
+                    var block = List.copyOf(executionSchedule.subList(window.start, executionSchedule.size()));
+                    BigInteger batches = repeats.multiply(BigInteger.valueOf(block.size()));
+                    // The CPU and NBT consume an ordered flat list. Charge every represented
+                    // batch to the existing budget before allocating or publishing its steps.
+                    long room = Math.min(limits.maxSearchStates - exploredStates,
+                            Integer.MAX_VALUE - 8L - executionSchedule.size());
+                    if (batches.compareTo(BigInteger.valueOf(room)) > 0) {
+                        stoppedBy = Failure.SEARCH_STATE_LIMIT;
+                        return null;
+                    }
+                    for (int r = repeats.intValueExact(); r > 0; r--) {
+                        checkInterrupted();
+                        if (System.nanoTime() > limits.deadlineNanos) {
+                            stoppedBy = Failure.TIME_BUDGET;
+                            return null;
+                        }
+                        executionSchedule.addAll(block);
+                    }
+                    window.advance(component, balance, missing, remaining, repeats);
+                    // All prefix balances in later copies are at least those of the
+                    // observed block, whose exact minimum is already accounted for.
+                    exploredStates += batches.longValueExact();
+                    window = null;
+                    windowSize = 1;
+                }
+            }
         }
         return new SeedSchedule<>(missing, balance, minimumBalance, executionSchedule);
+    }
+
+    private static final class ScheduleWindow<K> {
+        final int start;
+        final boolean[] fixed;
+        final BigInteger[] remaining;
+        final Map<K, BigInteger> stock;
+        final Map<K, BigInteger> missing;
+
+        ScheduleWindow(int start, List<K> keys, Map<K, BigInteger> stock, Map<K, BigInteger> missing,
+                BigInteger[] remaining) {
+            this.start = start;
+            this.stock = Map.copyOf(stock);
+            this.missing = Map.copyOf(missing);
+            this.remaining = remaining.clone();
+            this.fixed = new boolean[keys.size()];
+        }
+
+        BigInteger repetitions(List<K> keys, Map<K, BigInteger> current, BigInteger[] left) {
+            BigInteger repeats = null;
+            for (int i = 0; i < left.length; i++) {
+                K key = keys.get(i);
+                int change = current.get(key).compareTo(stock.get(key));
+                if (change < 0 || change > 0 && fixed[i]) return ZERO;
+                var used = remaining[i].subtract(left[i]);
+                if (used.signum() > 0) {
+                    var count = left[i].subtract(ONE).divide(used);
+                    repeats = repeats == null ? count : repeats.min(count);
+                }
+            }
+            return repeats == null ? ZERO : repeats;
+        }
+
+        void advance(List<K> keys, Map<K, BigInteger> current, Map<K, BigInteger> shortages,
+                BigInteger[] left, BigInteger repeats) {
+            for (int i = 0; i < left.length; i++) {
+                K key = keys.get(i);
+                left[i] = left[i].subtract(remaining[i].subtract(left[i]).multiply(repeats));
+                var delta = current.get(key).subtract(stock.get(key));
+                if (delta.signum() != 0) current.merge(key, delta.multiply(repeats), BigInteger::add);
+                var granted = value(shortages, key).subtract(value(missing, key));
+                if (granted.signum() != 0) shortages.merge(key, granted.multiply(repeats), BigInteger::add);
+            }
+        }
     }
 
     /** For a fixed selection each key has only one producer. In reverse each recipe

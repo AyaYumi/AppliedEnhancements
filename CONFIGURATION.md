@@ -184,8 +184,9 @@ returns to AE2's view. This preference controls the local presentation. The
 server continues planning and executing jobs according to its own AELIS setting.
 
 With the screen enabled, opening confirmation or recalculating shows a waiting
-view. AELIS results stay there, and results from native AE2 or external planners
-return to the original view. Set `crafting.enable_progress_display = true` to
+view. An AELIS order that falls back stays on that screen with an “AE2 compatibility”
+label and uses AE2's normal start and inventory rules. Direct AE2 and external orders
+use the original view. Set `crafting.enable_progress_display = true` to
 show detailed planning phases and measured progress. The waiting animation runs
 with either progress setting.
 
@@ -202,15 +203,17 @@ recipe connections, then use the following controls.
 - Click a card to inspect it. When there is room, the right panel shows the item,
   quantities and direct inputs. Scroll inside that panel to read more, or click
   an input to locate its card.
-- Search or filter to find materials. Dashed connections indicate alternative
-  inputs. Use **Graph Help** on compact layouts to read the legend and controls.
+- Search or filter to find materials. Press **Enter** in the tree search to jump to
+  a match, or **Shift + Enter** to go to the previous one. Zoom out for an overview;
+  click a node to zoom back in. Dashed connections in the detailed view indicate
+  alternative inputs. Use **Graph Help** on compact layouts to see the controls.
 - Open **Fullscreen** for more room, and press **Esc** to return.
 
 The cyclic quantity is included in the total crafted quantity. Hover over an item
-to read full values. The tree displays up to **512 nodes and 2048 connections**,
-with a fixed display limit. When it reaches that limit, use Materials for the
-complete summary. `crafting.aelis.max_nodes` controls how many nodes the planner
-may analyze. Moving cards adjusts the displayed layout.
+to read full values. The tree displays up to **16,384 distinct materials and
+65,536 connections**. If the tree is incomplete, use **Materials** for the full
+quantity summary. `crafting.aelis.max_nodes` limits how much the planner can
+analyze; it does not raise the tree’s display limit.
 
 ### Enter large quantities
 
@@ -249,7 +252,8 @@ With AELIS enabled, the Configured compatibility patch preserves unchanged
 nested settings when saving.
 
 The diagnostics option is available for linked integrations that read it and
-starts disabled. Fault warnings and errors give a one-line cause. Each fault
+starts disabled. Recoverable faults give a one-line cause. A failed crafting
+calculation reports the requested resource, amount, planner and cause on one line. Each fault
 category is logged at most once per minute, and all machines share separate
 rolling limits of **eight warnings and four errors per minute**. Each severity
 keeps up to 128 category histories, with additional categories sharing a
@@ -363,8 +367,9 @@ AELIS 开启时，新确认界面默认启用。想使用 AE2 原有界面，可
 加载该设置后，已打开的新界面也会回到 AE2 视图。这个选项只控制当前客户端的显示，
 服务端照自己的开关继续规划和执行。
 
-启用时，打开确认页或重新计算会先显示等待状态。AELIS 结果留在新界面，AE2 原生和外部规划器
-的结果回到原有视图。将 `crafting.enable_progress_display` 设为 `true` 可显示详细阶段和实际进度。
+启用时，打开确认页或重新计算会先显示等待状态。AELIS 订单回退后仍在当前页显示材料清单，
+标明「AE2 兼容执行」，并使用 AE2 常规开工和库存规则。直接使用 AE2 或外部规划器的订单沿用原有视图。
+将 `crafting.enable_progress_display` 设为 `true` 可显示详细阶段和实际进度。
 两种进度设置下都会显示等待动画。
 
 「材料列表」和「合成树」使用同一份计划。切到合成树后，可以进行以下操作。
@@ -374,12 +379,13 @@ AELIS 开启时，新确认界面默认启用。想使用 AE2 原有界面，可
 - 点击循环组标题折叠或展开，折叠后跨组连线仍连接到分组。
 - 点击卡片查看详情。空间足够时，右侧显示物品、数量明细和直接依赖。
   在面板中滚动可继续查看，点击依赖可定位对应卡片。
-- 用搜索和筛选查找材料。虚线表示可选输入，紧凑布局中的「图示说明」提供图例和操作提示。
+- 用搜索和筛选查找材料。在合成树搜索框中按 **回车** 定位匹配项，按 **Shift + 回车** 找上一项。
+  缩小后可看总览，点击节点可以放大。详细视图中的虚线表示可选输入；紧凑布局中的「图示说明」提供操作提示。
 - 点击「全屏」扩大区域，按 **Esc** 返回。
 
 「其中循环」是计划合成量中通过循环配方制作的部分。悬停物品可查看完整数量。
-图形显示上限固定为 **512 个节点、2048 条连线**，达到上限后可用材料列表查看完整汇总。
-`crafting.aelis.max_nodes` 控制规划器能够分析的节点数，拖动卡片用于调整显示布局。
+合成树最多显示 **16,384 个不同材料、65,536 条连线**。图不完整时，可切回「材料列表」查看完整数量汇总。
+`crafting.aelis.max_nodes` 控制规划器能分析多少节点，不会提高合成树的显示上限。
 
 打开的 AELIS 确认页会预留有限库存，其他新计划和抽取操作使用扣除预留后的余量。
 无限来源按当前元件及访问规则识别，可继续参与供料。
@@ -434,6 +440,6 @@ CPU 操作仍会检查执行线程、实际材料、交付归属和目标容量�
 旧配置迁移到现有分组时会保存备份，旧的数字订单选项会转换成三档数量模式。
 开启 AELIS 后，通过 Configured 保存配置会保留未修改的嵌套选项。
 
-诊断选项默认关闭，供读取它的联动模组使用。故障日志用一行说明原因，同类故障每分钟最多记录一次，
+诊断选项默认关闭，供读取它的联动模组使用。可恢复的故障用一行说明原因，合成规划失败时会在同一行写明请求的物资、数量、使用的规划器和失败原因。同类故障每分钟最多记录一次，
 所有机器共用滚动限额，每分钟最多 **8 条警告、4 条错误**。两种级别分别保留最多 128 类故障的记录，
 超出的类别共用冷却时间。日志限流期间，材料的拒收、重试和订单取消仍按各自规则处理。

@@ -1,6 +1,11 @@
 package com.appliedenhancements.devices.bus;
 
 import org.jetbrains.annotations.Nullable;
+import appeng.api.networking.ticking.IGridTickable;
+import com.appliedenhancements.devices.TransferHost;
+import com.appliedenhancements.devices.TransferSettings;
+import com.appliedenhancements.devices.EnhancedBusMenu;
+import net.minecraft.world.inventory.MenuType;
 
 import appeng.api.AECapabilities;
 import appeng.api.behaviors.GenericInternalInventory;
@@ -32,7 +37,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.capabilities.BlockCapabilityCache;
 
-public final class EnhancedExportBusPart extends ExportBusPart {
+public final class EnhancedExportBusPart extends ExportBusPart implements TransferHost {
     public static final ResourceLocation MODEL_BASE = AppliedEnhancements.id("part/enhanced_export_bus_base");
     private static final IPartModel ENHANCED_OFF = new PartModel(MODEL_BASE, AppEng.makeId("part/export_bus_off"));
     private static final IPartModel ENHANCED_ON = new PartModel(MODEL_BASE, AppEng.makeId("part/export_bus_on"));
@@ -42,8 +47,27 @@ public final class EnhancedExportBusPart extends ExportBusPart {
     private final BusTransferBuffer pending = new BusTransferBuffer(this);
     private @Nullable BlockCapabilityCache<GenericInternalInventory, Direction> genericCache;
 
+    private final BusProbe probe = new BusProbe(this, false);
+
+    @Override
+    public TransferSettings.Kind transferKind() { return TransferSettings.Kind.EXPORT; }
+    @Override
+    public TransferSettings transferSettings() { return probe.settings; }
+    @Override
+    public void setTransferSettings(TransferSettings settings) { probe.changed(settings); }
+    @Override
+    public int activeTransfers() { return probe.working ? 2 : 0; }
+
+    @Override
+    protected MenuType<?> getMenuType() { return EnhancedBusMenu.EXPORT_TYPE; }
+
     public EnhancedExportBusPart(IPartItem<?> partItem) {
         super(partItem);
+        getMainNode().addService(IGridTickable.class, probe);
+    }
+
+    private long transferLimit() {
+        return Math.min(probe.settings.transferLimit(), Config.ENHANCED_EXPORT_BUS_TRANSFER_LIMIT.get());
     }
 
     @Override
@@ -58,11 +82,12 @@ public final class EnhancedExportBusPart extends ExportBusPart {
         boolean fuzzy = isUpgradedWith(AEItems.FUZZY_CARD);
         boolean crafting = isUpgradedWith(AEItems.CRAFTING_CARD);
         boolean craftOnly = crafting && settings.getSetting(Settings.CRAFT_ONLY) == YesNo.YES;
-        long limit = Config.ENHANCED_EXPORT_BUS_TRANSFER_LIMIT.get();
+        long limit = transferLimit();
         if (pending.hasStack()) return pending.flushToNetwork(network, source, limit);
         long remaining = limit;
         int transfers = getOperationsPerTick();
 
+        boolean delivered = false;
         int offset = 0;
         for (int slots = availableSlots(); offset < slots && remaining > 0 && transfers > 0; offset++) {
             int slot = getStartingSlot(scheduling, offset);
@@ -76,7 +101,8 @@ public final class EnhancedExportBusPart extends ExportBusPart {
                 if (fuzzy) {
                     for (var candidate : ImmutableList.copyOf(storage.getCachedInventory().findFuzzy(what, fuzzyMode))) {
                         long moved = export(adjacent, network, energy, candidate.getKey(), remaining);
-                        if (pending.hasStack()) return true;
+                        delivered |= moved > 0;
+                        if (pending.hasStack()) return delivered;
                         if (moved > 0) {
                             remaining -= moved;
                             if (--transfers == 0 || remaining == 0) {
@@ -86,7 +112,8 @@ public final class EnhancedExportBusPart extends ExportBusPart {
                     }
                 } else {
                     long moved = export(adjacent, network, energy, what, remaining);
-                    if (pending.hasStack()) return true;
+                    delivered |= moved > 0;
+                    if (pending.hasStack()) return delivered;
                     if (moved > 0) {
                         remaining -= moved;
                         transfers--;
@@ -109,9 +136,8 @@ public final class EnhancedExportBusPart extends ExportBusPart {
 
         if (remaining < limit) {
             updateSchedulingMode(scheduling, offset);
-            return true;
         }
-        return false;
+        return delivered;
     }
 
     @Override
@@ -119,8 +145,15 @@ public final class EnhancedExportBusPart extends ExportBusPart {
         if (amount <= 0 || !canDoBusWork()) {
             return 0;
         }
-        return push(genericForKey(getAdjacentInventory(), what), what,
-                Math.min(amount, Config.ENHANCED_EXPORT_BUS_TRANSFER_LIMIT.get()), mode);
+        long now = getLevel().getGameTime();
+        if (!probe.canDeliverCrafted(now)) return 0;
+        long moved = push(genericForKey(getAdjacentInventory(), what), what,
+                Math.min(amount, transferLimit()), mode);
+        if (moved > 0 && mode == Actionable.MODULATE) {
+            probe.delivered(now);
+            getMainNode().ifPresent((grid, node) -> grid.getTickManager().alertDevice(node));
+        }
+        return moved;
     }
 
     private long export(@Nullable GenericInternalInventory adjacent, MEStorage network, IEnergySource energy,
@@ -186,24 +219,28 @@ public final class EnhancedExportBusPart extends ExportBusPart {
     public void readFromNBT(CompoundTag tag, HolderLookup.Provider registries) {
         super.readFromNBT(tag, registries);
         pending.read(tag, registries);
+        probe.settings = TransferSettings.read(tag);
     }
 
     @Override
     public void writeToNBT(CompoundTag tag, HolderLookup.Provider registries) {
         super.writeToNBT(tag, registries);
         pending.write(tag, registries);
+        probe.settings.write(tag);
     }
 
     @Override
     public void exportSettings(SettingsFrom mode, DataComponentMap.Builder builder) {
         super.exportSettings(mode, builder);
         pending.exportSettings(mode, builder);
+        if (mode == SettingsFrom.DISMANTLE_ITEM) probe.settings.pack(builder);
     }
 
     @Override
     public void importSettings(SettingsFrom mode, DataComponentMap input, @Nullable Player player) {
         super.importSettings(mode, input, player);
         pending.importSettings(mode, input);
+        if (mode == SettingsFrom.DISMANTLE_ITEM) probe.settings = TransferSettings.unpack(input);
     }
 
     @Override

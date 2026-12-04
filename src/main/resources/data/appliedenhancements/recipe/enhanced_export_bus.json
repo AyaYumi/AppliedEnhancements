@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "FCF",
+    "PDP",
+    "FCF"
+  ],
+  "key": {
+    "F": { "item": "ae2:fluix_crystal" },
+    "C": { "item": "ae2:speed_card" },
+    "P": { "item": "ae2:engineering_processor" },
+    "D": { "item": "ae2:export_bus" }
+  },
+  "result": { "id": "appliedenhancements:enhanced_export_bus", "count": 1 }
+}

@@ -15,6 +15,7 @@ import com.appliedenhancements.devices.interfaceblock.EnhancedInterfaceBlock;
 import com.appliedenhancements.devices.interfaceblock.EnhancedInterfaceBlockEntity;
 import com.appliedenhancements.devices.interfaceblock.EnhancedInterfaceMenu;
 import com.appliedenhancements.devices.interfaceblock.EnhancedInterfaceStockMenu;
+import com.appliedenhancements.tnt.GiantTnt;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.inventory.MenuType;
@@ -55,6 +56,8 @@ public final class EnhancedDevices {
             BLOCK_ENTITIES.register(INTERFACE_ID, EnhancedDevices::registerInterfaceEntity);
 
     static {
+        MENUS.register(IMPORT_ID, () -> EnhancedBusMenu.IMPORT_TYPE);
+        MENUS.register(EXPORT_ID, () -> EnhancedBusMenu.EXPORT_TYPE);
         MENUS.register(INTERFACE_ID, () -> EnhancedInterfaceMenu.TYPE);
         MENUS.register(INTERFACE_ID + "_stock_amount", () -> EnhancedInterfaceStockMenu.TYPE);
     }
@@ -95,6 +98,7 @@ public final class EnhancedDevices {
             event.accept(INTERFACE_ITEM.get());
             event.accept(IMPORT_BUS.get());
             event.accept(EXPORT_BUS.get());
+            event.accept(GiantTnt.ITEM.get());
         }
     }
 

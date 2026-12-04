@@ -9,6 +9,7 @@ import appeng.parts.automation.IOBusPart;
 import appeng.util.SettingsFrom;
 import com.appliedenhancements.runtime.AelisPlanningLog;
 import java.util.function.Function;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import java.util.function.LongUnaryOperator;
 import java.util.function.Supplier;
 import net.minecraft.core.HolderLookup;
@@ -23,13 +24,19 @@ final class BusTransferBuffer {
     private static final String TAG = "appliedenhancements:pending_transfer";
     private static final String UNCONFIRMED = "appliedenhancements:unconfirmed_transfer";
     private static final String STAGE = "appliedenhancements:unconfirmed_stage";
-    private final IOBusPart bus;
+    private final Supplier<BlockEntity> owner;
+    private final Runnable save;
     private @Nullable GenericStack pending;
     private long unconfirmed;
     private String stage = "";
 
     BusTransferBuffer(IOBusPart bus) {
-        this.bus = bus;
+        this(bus::getBlockEntity, () -> bus.getHost().markForSave());
+    }
+
+    BusTransferBuffer(Supplier<BlockEntity> owner, Runnable save) {
+        this.owner = owner;
+        this.save = save;
     }
 
     boolean hasStack() {
@@ -44,7 +51,7 @@ final class BusTransferBuffer {
         pending = new GenericStack(key, limit);
         unconfirmed = limit;
         stage = "extract";
-        bus.getHost().markForSave();
+        save.run();
         T extracted;
         try {
             extracted = operation.get();
@@ -55,7 +62,7 @@ final class BusTransferBuffer {
         pending = result.apply(extracted);
         unconfirmed = 0;
         stage = "";
-        bus.getHost().markForSave();
+        save.run();
         return extracted;
     }
 
@@ -63,16 +70,17 @@ final class BusTransferBuffer {
         if (pending != null && unconfirmed == 0) {
             unconfirmed = pending.amount();
             stage = "unexpected_key";
-            bus.getHost().markForSave();
+            save.run();
             logUnconfirmed(null);
         }
     }
 
     private void logUnconfirmed(@Nullable Throwable failure) {
-        var level = bus.getLevel();
+        var block = owner.get();
+        var level = block.getLevel();
         AelisPlanningLog.warn(
-                "Enhanced bus at {} {} (side {}) has {} x {}, {} attempt of {} requires reconciliation",
-                level.dimension().location(), bus.getBlockEntity().getBlockPos(), bus.getSide(),
+                "Enhanced device at {} {} has {} x {}, {} attempt of {} requires reconciliation",
+                level.dimension().location(), block.getBlockPos(),
                 pending.amount(), pending.what(), stage, unconfirmed, failure);
     }
 
@@ -86,7 +94,7 @@ final class BusTransferBuffer {
         var stack = pending;
         unconfirmed = attempt;
         stage = "insert";
-        bus.getHost().markForSave();
+        save.run();
         long inserted;
         try {
             inserted = BusTransfer.bounded(insert.applyAsLong(attempt), attempt);
@@ -97,7 +105,7 @@ final class BusTransferBuffer {
         pending = inserted == stack.amount() ? null : new GenericStack(stack.what(), stack.amount() - inserted);
         unconfirmed = 0;
         stage = "";
-        bus.getHost().markForSave();
+        save.run();
         return inserted;
     }
 
@@ -127,17 +135,17 @@ final class BusTransferBuffer {
 
     void exportSettings(SettingsFrom mode, DataComponentMap.Builder builder) {
         if (mode == SettingsFrom.DISMANTLE_ITEM && hasStack()) {
-            var tag = new CompoundTag();
-            write(tag, bus.getLevel().registryAccess());
+            var tag = builder.build().getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            write(tag, owner.get().getLevel().registryAccess());
             builder.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
         }
     }
 
     void importSettings(SettingsFrom mode, DataComponentMap input) {
-        if (mode == SettingsFrom.DISMANTLE_ITEM && !bus.getLevel().isClientSide()
+        if (mode == SettingsFrom.DISMANTLE_ITEM && !owner.get().getLevel().isClientSide()
                 && input.get(DataComponents.CUSTOM_DATA) instanceof CustomData data) {
-            read(data.copyTag(), bus.getLevel().registryAccess());
-            if (hasStack()) bus.getHost().markForSave();
+            read(data.copyTag(), owner.get().getLevel().registryAccess());
+            if (hasStack()) save.run();
         }
     }
 }

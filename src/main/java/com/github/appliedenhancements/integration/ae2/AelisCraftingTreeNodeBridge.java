@@ -39,6 +39,9 @@ public interface AelisCraftingTreeNodeBridge {
 
     Iterable<InputTemplate> molecularmanipulator$getValidItemTemplates(ICraftingInventory inventory);
 
-    void molecularmanipulator$request(CraftingSimulationState inventory, long requestedAmount,
-            KeyCounter containerItems) throws CraftBranchFailure, InterruptedException;
+    default void molecularmanipulator$request(CraftingSimulationState inventory, long requestedAmount,
+            KeyCounter containerItems) throws CraftBranchFailure, InterruptedException {
+        com.github.appliedenhancements.crafting.aelis.AelisCompatibilityExecutor.request(
+                (CraftingTreeNode) this, inventory, requestedAmount, containerItems);
+    }
 }

@@ -1,0 +1,21 @@
+{
+  "includes": ["../set_stock_amount.json"],
+  "generatedBackground": { "width": 176, "height": 131 },
+  "slots": {
+    "MACHINE_OUTPUT": { "left": 9, "top": 23 }
+  },
+  "widgets": {
+    "amountToStockInput": { "left": 31, "top": 25, "width": 104, "height": 12 },
+    "save": { "left": 139, "top": 21, "width": 29, "height": 20 }
+  },
+  "text": {
+    "dialog_title": {
+      "text": { "translate": "gui.appliedenhancements.transfer.slot_settings" },
+      "position": { "left": 8, "top": 6 }
+    },
+    "slot_output": {
+      "text": { "translate": "gui.appliedenhancements.transfer.slot_output" },
+      "position": { "left": 8, "top": 47 }
+    }
+  }
+}

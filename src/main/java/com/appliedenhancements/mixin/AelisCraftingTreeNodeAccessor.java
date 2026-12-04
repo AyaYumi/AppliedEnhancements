@@ -2,13 +2,10 @@ package com.appliedenhancements.mixin;
 
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
-import appeng.crafting.CraftBranchFailure;
 import appeng.crafting.CraftingCalculation;
 import appeng.crafting.CraftingTreeNode;
 import appeng.crafting.CraftingTreeProcess;
 import appeng.crafting.execution.InputTemplate;
-import appeng.crafting.inv.CraftingSimulationState;
 import appeng.crafting.inv.ICraftingInventory;
 import com.github.appliedenhancements.integration.ae2.AelisCraftingTreeNodeBridge;
 import net.minecraft.world.level.Level;
@@ -55,9 +52,4 @@ public interface AelisCraftingTreeNodeAccessor extends AelisCraftingTreeNodeBrid
     @Override
     @Invoker("getValidItemTemplates")
     Iterable<InputTemplate> molecularmanipulator$getValidItemTemplates(ICraftingInventory inventory);
-
-    @Override
-    @Invoker("request")
-    void molecularmanipulator$request(CraftingSimulationState inventory, long requestedAmount,
-            KeyCounter containerItems) throws CraftBranchFailure, InterruptedException;
 }

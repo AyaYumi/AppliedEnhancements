@@ -35,6 +35,10 @@ public final class NativeAelisBatchDispatch {
         return virtualOutputs.computeIfAbsent(pattern, DE_VIRTUAL_OUTPUTS);
     }
 
+    public static boolean hasVirtualOutputs(IPatternDetails pattern) {
+        return DE_VIRTUAL_OUTPUTS != null && DE_VIRTUAL_OUTPUTS.apply(pattern);
+    }
+
     private static Function<IPatternDetails, Boolean> virtualOutputDetector() {
         try {
             var adapters = Class.forName("com.fish_dan_.data_energistics.common.crafting.virtual.VirtualCraftingOutputAdapters",

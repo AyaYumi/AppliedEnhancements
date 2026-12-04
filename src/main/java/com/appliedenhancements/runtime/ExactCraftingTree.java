@@ -22,6 +22,9 @@ public final class ExactCraftingTree {
     private static final Map<Object, Totals> TOTALS = Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<Object, Amounts> NODES = Collections.synchronizedMap(new WeakHashMap<>());
 
+    private static final Set<Object> TRUNCATED = Collections.newSetFromMap(
+            Collections.synchronizedMap(new WeakHashMap<>()));
+
     private ExactCraftingTree() {}
 
     public static void attach(Object recipes, Map<AEKey, BigInteger> crafted, Map<AEKey, BigInteger> missing) {
@@ -76,6 +79,7 @@ public final class ExactCraftingTree {
                 }
                 result.add(line);
             }
+            if (TRUNCATED.contains(node)) result.add(Component.translatable("gui.appliedenhancements.plan.tree_truncated"));
             return result;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             return original;
@@ -93,7 +97,7 @@ public final class ExactCraftingTree {
             GenericStack output = (GenericStack) field(recipes, "output");
             var totals = TOTALS.get(recipes);
             Object root = builder.node(output, totals != null && totals.output() != null ? totals.output()
-                    : BigInteger.valueOf(output.amount()), null, new HashSet<>(), true);
+                    : BigInteger.valueOf(output.amount()));
             if (missingOnly) prune(root);
             Class<?> managerType = Class.forName(helper.getClass().getName() + "$NodeManager", true, helper.getClass().getClassLoader());
             Object manager = managerType.getConstructor(helper.getClass(), builder.nodeType).newInstance(helper, root);
@@ -104,10 +108,29 @@ public final class ExactCraftingTree {
         }
     }
 
-    private static boolean prune(Object node) throws ReflectiveOperationException {
-        @SuppressWarnings("unchecked") var children = (List<Object>) field(node, "subNodes");
-        for (var it = children.iterator(); it.hasNext();) if (!prune(it.next())) it.remove();
-        return amounts(node).missing().signum() > 0 || !children.isEmpty();
+    private record PruneFrame(Object node, Iterator<Object> children) {}
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> children(Object node) throws ReflectiveOperationException {
+        return (List<Object>) field(node, "subNodes");
+    }
+
+    private static void prune(Object root) throws ReflectiveOperationException {
+        var pending = new ArrayDeque<PruneFrame>();
+        pending.push(new PruneFrame(root, children(root).iterator()));
+        while (!pending.isEmpty()) {
+            var frame = pending.peek();
+            if (frame.children.hasNext()) {
+                var child = frame.children.next();
+                pending.push(new PruneFrame(child, children(child).iterator()));
+            } else {
+                pending.pop();
+                if (!pending.isEmpty() && amounts(frame.node).missing().signum() == 0
+                        && children(frame.node).isEmpty() && !TRUNCATED.contains(frame.node)) {
+                    pending.peek().children.remove();
+                }
+            }
+        }
     }
 
     private static Object field(Object object, String name) throws ReflectiveOperationException {
@@ -158,21 +181,48 @@ public final class ExactCraftingTree {
             }
         }
 
-        private Object node(GenericStack stack, BigInteger amount, Object parent, Set<AEKey> active, boolean root)
-                throws ReflectiveOperationException {
+        private record Branch(Object node, AEKey key, BigInteger times, Iterator<GenericStack> inputs) {}
+
+        private Object node(GenericStack stack, BigInteger amount) throws ReflectiveOperationException {
+            var pending = new ArrayDeque<Branch>();
+            var active = new HashSet<AEKey>();
+            Object root = create(stack, amount, null, active, pending);
+            while (!pending.isEmpty()) {
+                var branch = pending.peek();
+                if (!branch.inputs.hasNext() || nodes >= 8192) {
+                    if (branch.inputs.hasNext()) TRUNCATED.add(branch.node);
+                    active.remove(branch.key);
+                    pending.pop();
+                    continue;
+                }
+                var input = branch.inputs.next();
+                var child = create(input, branch.times.multiply(BigInteger.valueOf(input.amount())),
+                        branch.node, active, pending);
+                children(branch.node).add(child);
+            }
+            return root;
+        }
+
+        private Object create(GenericStack stack, BigInteger amount, Object parent, Set<AEKey> active,
+                ArrayDeque<Branch> pending) throws ReflectiveOperationException {
+            nodes++;
+            boolean root = parent == null;
             AEKey key = stack.what();
             Recipe recipe = recipes.get(key);
             BigInteger used = root ? BigInteger.ZERO : stored.getOrDefault(key, BigInteger.ZERO).min(amount);
             if (!root) stored.computeIfPresent(key, (k, v) -> v.subtract(used));
             BigInteger need = amount.subtract(used);
-            boolean expand = recipe != null && !recipe.inputs().isEmpty() && need.signum() > 0
-                    && !active.contains(key) && active.size() < 256 && ++nodes <= 8192;
-            BigInteger times = expand ? AelisBigIntegerMath.ceilDiv(need, recipe.output()) : BigInteger.ZERO;
-            BigInteger crafted = expand ? times.multiply(BigInteger.valueOf(recipe.output())) : BigInteger.ZERO;
-            BigInteger absent = expand ? BigInteger.ZERO : missing.getOrDefault(key, BigInteger.ZERO).min(need);
-            if (!expand) missing.computeIfPresent(key, (k, v) -> v.subtract(absent));
+            boolean hasRecipe = recipe != null && !recipe.inputs().isEmpty() && need.signum() > 0
+                    && !active.contains(key);
+            // AE2CT subsequently positions the bounded display tree with its own recursive layout.
+            boolean truncated = hasRecipe && (active.size() >= 256 || nodes >= 8192);
+            boolean expand = hasRecipe && !truncated;
+            BigInteger times = hasRecipe ? AelisBigIntegerMath.ceilDiv(need, recipe.output()) : BigInteger.ZERO;
+            BigInteger crafted = hasRecipe ? times.multiply(BigInteger.valueOf(recipe.output())) : BigInteger.ZERO;
+            BigInteger absent = hasRecipe ? BigInteger.ZERO : missing.getOrDefault(key, BigInteger.ZERO).min(need);
+            if (!hasRecipe) missing.computeIfPresent(key, (k, v) -> v.subtract(absent));
             // Leaves with no shortage include reusable inputs: summary missing is authoritative.
-            BigInteger storedAmount = expand ? used : amount.subtract(absent);
+            BigInteger storedAmount = hasRecipe ? used : amount.subtract(absent);
             var exact = new Amounts(key, amount, storedAmount, absent, crafted);
             Object amounts = amountConstructor.newInstance(project(absent), project(storedAmount), project(crafted));
             Object node = nodeConstructor.newInstance(helper, stack, project(amount), amounts);
@@ -180,11 +230,9 @@ public final class ExactCraftingTree {
             NODES.put(node, exact);
             if (expand) {
                 active.add(key);
-                @SuppressWarnings("unchecked") List<Object> children = (List<Object>) field(node, "subNodes");
-                for (GenericStack input : recipe.inputs()) {
-                    children.add(node(input, times.multiply(BigInteger.valueOf(input.amount())), node, active, false));
-                }
-                active.remove(key);
+                pending.push(new Branch(node, key, times, recipe.inputs.iterator()));
+            } else if (truncated) {
+                TRUNCATED.add(node);
             }
             return node;
         }

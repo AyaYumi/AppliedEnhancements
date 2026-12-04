@@ -1,6 +1,5 @@
 package com.appliedenhancements.devices.interfaceblock;
 
-import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -12,7 +11,6 @@ import org.jetbrains.annotations.Nullable;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
 
 import appeng.api.config.Actionable;
 import appeng.api.config.FuzzyMode;
@@ -33,8 +31,9 @@ import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageHelper;
 import appeng.core.definitions.AEItems;
 import appeng.core.settings.TickRates;
+import com.appliedenhancements.devices.TransferTicker;
+import com.appliedenhancements.devices.bus.InterfaceAutomation;
 import appeng.helpers.InterfaceLogic;
-import appeng.helpers.InterfaceLogicHost;
 import appeng.me.storage.DelegatingMEInventory;
 import appeng.util.ConfigInventory;
 
@@ -42,13 +41,15 @@ public final class EnhancedInterfaceLogic extends InterfaceLogic {
     private final LongInterfaceInventory config;
     private final LongInterfaceInventory storage;
     private final MEStorage localInventory;
+    final InterfaceAutomation automation;
+    private long stockDue;
     private boolean usesLocalInventory;
     private @Nullable StockJob[] jobs;
 
-    EnhancedInterfaceLogic(IManagedGridNode node, InterfaceLogicHost host, Item machine) {
+    EnhancedInterfaceLogic(IManagedGridNode node, EnhancedInterfaceBlockEntity host, Item machine) {
         // The parent owns the AE settings, upgrades and interface request source, but not the stock slots or ticker.
         super(node, host, machine, 0);
-        this.config = new LongInterfaceInventory(ConfigInventory.Mode.CONFIG_STACKS, null, this::inventoryChanged);
+        this.config = new LongInterfaceInventory(ConfigInventory.Mode.CONFIG_STACKS, null, this::configChanged);
         this.storage = new LongInterfaceInventory(ConfigInventory.Mode.STORAGE, this::allowInStorage,
                 this::inventoryChanged);
         this.storage.setDescription(machine.getDescription());
@@ -66,6 +67,7 @@ public final class EnhancedInterfaceLogic extends InterfaceLogic {
                         ? 0 : super.extract(what, amount, mode, source);
             }
         };
+        automation = new InterfaceAutomation(host, interfaceRequestSource, config.size());
         node.addService(IGridTickable.class, new StockTicker());
     }
 
@@ -94,13 +96,20 @@ public final class EnhancedInterfaceLogic extends InterfaceLogic {
         notifyNeighbors();
     }
 
+    private void configChanged() {
+        automation.clearChangedOutputs();
+        inventoryChanged();
+    }
+
     private void inventoryChanged() {
+        stockDue = 0;
         host.saveChanges();
         boolean exposeLocal = !config.isEmpty() || !storage.isEmpty();
         if (exposeLocal != usesLocalInventory) {
             usesLocalInventory = exposeLocal;
             notifyNeighbors();
-        } else if (mainNode.isActive()) {
+        }
+        if (mainNode.isActive()) {
             mainNode.ifPresent((grid, node) -> grid.getTickManager().alertDevice(node));
         }
     }
@@ -118,18 +127,52 @@ public final class EnhancedInterfaceLogic extends InterfaceLogic {
         return configured.equals(actual) || fuzzy != null && configured.fuzzyEquals(actual, fuzzy);
     }
 
-    private class StockTicker implements IGridTickable {
+    private class StockTicker implements TransferTicker {
+        private int stockRate = Math.max(1, TickRates.Interface.getMin());
+        private int next = stockRate;
+
+        @Override
+        public int nextInterval() { return next; }
+
         @Override
         public TickingRequest getTickingRequest(IGridNode node) {
-            return new TickingRequest(TickRates.Interface, !usesLocalInventory && jobs == null);
+            return new TickingRequest(1, Integer.MAX_VALUE, !usesLocalInventory && jobs == null && !automation.hasWork(), next);
         }
 
         @Override
         public TickRateModulation tickingRequest(IGridNode node, int ticksSinceLastCall) {
             if (!mainNode.isActive()) {
+                next = 1;
                 return TickRateModulation.SLEEP;
             }
 
+            long now = node.getLevel().getGameTime();
+            boolean stockNeeded = usesLocalInventory || jobs != null;
+            if (stockNeeded && now >= stockDue) {
+                var result = stock(node);
+                int min = TickRates.Interface.getMin();
+                int max = TickRates.Interface.getMax();
+                stockRate = switch (result) {
+                    case URGENT -> min;
+                    case SLOWER -> Math.min(max, stockRate + 2);
+                    default -> max;
+                };
+                stockDue = now + stockRate;
+            }
+            int transferDelay = automation.tick(node.getLevel(), node.getGrid(), storage, (slot, what) -> {
+                var key = config.getKey(slot);
+                return key != null && matches(key, what, fuzzyMode());
+            });
+            if (!usesLocalInventory && !automation.hasWork()) {
+                next = 1;
+                return TickRateModulation.SLEEP;
+            }
+            long stockDelay = usesLocalInventory ? Math.max(1, stockDue - now) : Integer.MAX_VALUE;
+            next = (int) Math.min(stockDelay, transferDelay);
+            return TickRateModulation.SAME;
+        }
+
+        private TickRateModulation stock(IGridNode node) {
             long limit = LongInterfaceInventory.slotLimit();
             var grid = node.getGrid();
             var network = grid.getStorageService().getInventory();
@@ -349,6 +392,7 @@ public final class EnhancedInterfaceLogic extends InterfaceLogic {
     }
 
     void writeInventories(CompoundTag tag, HolderLookup.Provider registries) {
+        automation.write(tag, registries);
         config.writeToChildTag(tag, "config", registries);
         storage.writeToChildTag(tag, "storage", registries);
     }
@@ -356,6 +400,7 @@ public final class EnhancedInterfaceLogic extends InterfaceLogic {
     void readInventories(CompoundTag tag, HolderLookup.Provider registries) {
         config.readFromChildTag(tag, "config", registries);
         storage.readFromChildTag(tag, "storage", registries);
+        automation.read(tag, registries);
     }
 
     @Override

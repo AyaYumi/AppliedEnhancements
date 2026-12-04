@@ -2,27 +2,32 @@ package com.appliedenhancements.client.tnt;
 
 import appeng.client.gui.style.BackgroundGenerator;
 import appeng.client.gui.widgets.AE2Button;
+import appeng.client.gui.widgets.Scrollbar;
+import appeng.core.AppEng;
+import com.appliedenhancements.tnt.GiantTnt;
 import com.appliedenhancements.tnt.GiantTntMenu;
+import com.mojang.math.Axis;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 public final class GiantTntScreen extends AbstractContainerScreen<GiantTntMenu> {
     private static final String PREFIX = "gui.appliedenhancements.giant_tnt.";
     private static final int MIN = GiantTntMenu.MIN_SIZE;
     private static final int MAX = GiantTntMenu.MAX_SIZE;
     private static final int TEXT = 0xff413f54;
-    private static final int SLIDER_WIDTH = 132;
+    private static final int SLIDER_WIDTH = 128;
     private static final int SLIDER_HEIGHT = 16;
+    private static final ResourceLocation TERMINAL = AppEng.makeId("textures/guis/terminal.png");
 
     private RangeSlider xSlider;
     private RangeSlider ySlider;
     private RangeSlider zSlider;
-    private AE2Button save;
-    private boolean ready;
 
     public GiantTntScreen(GiantTntMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
@@ -33,34 +38,55 @@ public final class GiantTntScreen extends AbstractContainerScreen<GiantTntMenu> 
     @Override
     protected void init() {
         super.init();
-        int x = ready ? xSlider.size() : menu.xSize();
-        int y = ready ? ySlider.size() : menu.ySize();
-        int z = ready ? zSlider.size() : menu.zSize();
+        int x = xSlider == null ? menu.xSize() : xSlider.size();
+        int y = ySlider == null ? menu.ySize() : ySlider.size();
+        int z = zSlider == null ? menu.zSize() : zSlider.size();
         xSlider = addRenderableWidget(new RangeSlider("X", 37));
         ySlider = addRenderableWidget(new RangeSlider("Y", 59));
         zSlider = addRenderableWidget(new RangeSlider("Z", 81));
-        save = addRenderableWidget(new AE2Button(leftPos + 104, topPos + 102, 63, 16,
-                Component.translatable(PREFIX + "save"), ignored -> {
-                    minecraft.gameMode.handleInventoryButtonClick(menu.containerId,
-                            GiantTntMenu.saveButton(xSlider.size(), ySlider.size(), zSlider.size()));
-                    onClose();
-                }));
-        setRange(x, y, z);
-    }
-
-    @Override
-    protected void containerTick() {
-        if (!ready && menu.zSize() >= MIN) {
-            setRange(menu.xSize(), menu.ySize(), menu.zSize());
-        }
-    }
-
-    private void setRange(int x, int y, int z) {
-        ready = z >= MIN;
         xSlider.setSize(x);
         ySlider.setSize(y);
         zSlider.setSize(z);
-        xSlider.active = ySlider.active = zSlider.active = save.active = ready;
+        addRenderableWidget(new AE2Button(leftPos + 42, topPos + 102, 92, 16, previewLabel(), button -> {
+            int action = menu.previewEnabled() ? 0 : 1;
+            menu.clickMenuButton(minecraft.player, action);
+            minecraft.gameMode.handleInventoryButtonClick(menu.containerId, action);
+            button.setMessage(previewLabel());
+        }));
+    }
+
+    private Component previewLabel() {
+        return Component.translatable(PREFIX + (menu.previewEnabled() ? "hide_preview" : "preview"));
+    }
+
+    BoundingBox draftBounds() {
+        return GiantTnt.blastBounds(minecraft.level, menu.center(), xSlider.size(), ySlider.size(), zSlider.size());
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (button == 0 && isDragging() && getFocused() instanceof RangeSlider slider) {
+            return slider.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public void onClose() {
+        saveSize();
+        super.onClose();
+    }
+
+    @Override
+    public void removed() {
+        // Replacing the screen can skip onClose. A normal close has already switched to the inventory menu.
+        if (minecraft.player != null && minecraft.player.containerMenu == menu) saveSize();
+        super.removed();
+    }
+
+    private void saveSize() {
+        minecraft.gameMode.handleInventoryButtonClick(menu.containerId,
+                GiantTntMenu.packSize(xSlider.size(), ySlider.size(), zSlider.size()));
     }
 
     @Override
@@ -78,7 +104,7 @@ public final class GiantTntScreen extends AbstractContainerScreen<GiantTntMenu> 
         private final String axis;
 
         private RangeSlider(String axis, int top) {
-            super(leftPos + 35, topPos + top, SLIDER_WIDTH, SLIDER_HEIGHT, Component.empty(), 0);
+            super(leftPos + 38, topPos + top, SLIDER_WIDTH, SLIDER_HEIGHT, Component.empty(), 0);
             this.axis = axis;
             updateMessage();
         }
@@ -99,20 +125,32 @@ public final class GiantTntScreen extends AbstractContainerScreen<GiantTntMenu> 
 
         @Override
         protected void applyValue() {
-            // Only the Save button commits the three axes together.
+            // The screen commits the three axes together when it closes.
         }
 
         @Override
         public void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
             int x = getX();
             int y = getY();
-            int thumb = x + (int) Math.round(value * (SLIDER_WIDTH - 8));
+            int width = getWidth();
             graphics.drawString(font, getMessage(), leftPos + 8, y + 4, TEXT, false);
-            graphics.fill(x, y + 5, x + SLIDER_WIDTH, y + 11, 0xff878fa5);
-            graphics.fill(x + 1, y + 6, x + SLIDER_WIDTH - 1, y + 10, 0xffdedfe3);
-            graphics.fill(x + 1, y + 6, thumb + 4, y + 10, 0xfface9ff);
-            graphics.fill(thumb, y + 1, thumb + 8, y + 15, TEXT);
-            graphics.fill(thumb + 1, y + 2, thumb + 7, y + 14, isHoveredOrFocused() ? 0xfface9ff : 0xfff2f2f2);
+            if (isFocused()) graphics.renderOutline(x - 4, y, width + 8, getHeight(), TEXT);
+
+            // Turn the terminal's vertical rail and AE2's handle together for a horizontal control.
+            var pose = graphics.pose();
+            pose.pushPose();
+            pose.translate(x, y + 11, 0);
+            pose.mulPose(Axis.ZP.rotationDegrees(-90));
+            graphics.blit(TERMINAL, 0, 0, 6, 3, 178, 17, 6, 3, 256, 256);
+            graphics.blit(TERMINAL, 0, 3, 6, width - 4, 178, 20, 6, 1, 256, 256);
+            graphics.blit(TERMINAL, 0, width - 1, 6, 1, 178, 70, 6, 1, 256, 256);
+            var style = Scrollbar.BIG;
+            int handleWidth = style.handleWidth();
+            int handleHeight = style.handleHeight();
+            int center = 4 + (int) Math.round(value * (width - 8));
+            graphics.blitSprite(active ? style.enabledSprite() : style.disabledSprite(),
+                    3 - handleWidth / 2, center - handleHeight / 2, handleWidth, handleHeight);
+            pose.popPose();
         }
     }
 }

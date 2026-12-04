@@ -312,6 +312,9 @@ public final class AelisSmartCycleBatchProvider {
                 };
             }
             if (method.getDeclaringClass() == types.bigIntegerProvider()) {
+                if (method.isDefault()) {
+                    return InvocationHandler.invokeDefault(proxy, method, arguments);
+                }
                 if (!matches((IPatternDetails) arguments[0])
                         || types.bigIntegerAccess() == null) {
                     return method.getReturnType() == boolean.class

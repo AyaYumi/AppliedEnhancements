@@ -48,13 +48,21 @@ public interface AelisCraftingPlanner {
             PauseCheckpoint pauseCheckpoint, ProgressListener progressListener,
             ICraftingService craftingService) {
         if (!PlannerIntegration.planningEnabled()) return AelisCraftingPlannerImpl.DISABLED;
-        boolean loaded = Config.SPEC.isLoaded();
         return create(
-                loaded ? Config.AELIS_MAX_NODES.get() : Config.AELIS_MAX_NODES.getDefault(),
-                loaded ? Config.AELIS_COMPILE_BUDGET_MS.get() : Config.AELIS_COMPILE_BUDGET_MS.getDefault(),
+                budget(Config.AELIS_MAX_NODES),
+                budget(Config.AELIS_COMPILE_BUDGET_MS),
                 pauseCheckpoint,
                 progressListener,
                 craftingService);
+    }
+
+    private static int budget(net.neoforged.neoforge.common.ModConfigSpec.IntValue value) {
+        try {
+            return value.get();
+        } catch (IllegalStateException unloaded) {
+            if (Config.SPEC.isLoaded()) throw unloaded;
+            return value.getDefault();
+        }
     }
 
     /** Creates a planner with explicit resource budgets. */

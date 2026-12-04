@@ -10,6 +10,8 @@ import java.util.LinkedHashSet;
 
 /** Reads only scheduled patterns. Never runs the planner or changes its task/input counts. */
 public final class AelisPlanGraphBuilder {
+    // Bound duplicate alternatives as well as distinct dependencies.
+    private static final int MAX_INSPECTED = AelisPlanGraph.MAX_EDGES * 16;
     private final LinkedHashMap<AEKey, Integer> ids = new LinkedHashMap<>();
     private final LinkedHashSet<AelisPlanGraph.Edge> edges = new LinkedHashSet<>();
     private boolean complete = true;
@@ -39,7 +41,7 @@ public final class AelisPlanGraphBuilder {
                     int count = Math.min(choices.length, AelisPlanGraph.MAX_NODES);
                     if (count != choices.length) builder.complete = false;
                     for (int i = 0; i < count; i++) {
-                        if (++inspected > 32_768 || builder.edges.size() >= AelisPlanGraph.MAX_EDGES) {
+                        if (++inspected > MAX_INSPECTED) {
                             builder.complete = false;
                             break tasks;
                         }
@@ -47,7 +49,12 @@ public final class AelisPlanGraphBuilder {
                         if (choice == null || choice.amount() <= 0) continue;
                         int dependency = builder.id(choice.what());
                         if (consumer < 0 || dependency < 0) continue;
-                        builder.edges.add(new AelisPlanGraph.Edge(consumer, dependency, choices.length > 1));
+                        var edge = new AelisPlanGraph.Edge(consumer, dependency, choices.length > 1);
+                        if (builder.edges.add(edge) && builder.edges.size() > AelisPlanGraph.MAX_EDGES) {
+                            builder.edges.remove(edge);
+                            builder.complete = false;
+                            break tasks;
+                        }
                     }
                 }
             }

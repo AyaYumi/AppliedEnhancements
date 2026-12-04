@@ -38,11 +38,76 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.math.BigInteger;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Semaphore;
 
 @Mixin(value = CraftingCalculation.class, remap = false)
-public abstract class AelisCraftingCalculationMixin implements AelisCalculationAdmission {
+public abstract class AelisCraftingCalculationMixin implements AelisCalculationAdmission,
+        com.github.appliedenhancements.crafting.aelis.AelisTreeTraversal.Calculation {
+    @Unique private static final int AELIS_MAX_COMPATIBILITY_STEPS = 4_000_000;
+    @Unique private int aelis$compatibilitySteps;
+    @Shadow private int incTime;
+    @Unique private volatile long aelis$sliceDeadline;
+    @Unique private long aelis$lookupSlice;
+    @Unique private Set<AEKey> aelis$missingPatterns;
+    @Unique private Object aelis$checkedProviders;
+    @Unique private long aelis$providerSlice;
+    @Unique private boolean aelis$hasTearCard;
+
+    @Override public boolean aelis$mayHaveTearCard(Object network, BooleanSupplier inspectProviders) {
+        long slice = aelis$sliceDeadline;
+        if (slice == 0) return true;
+        if (aelis$checkedProviders != network || aelis$providerSlice != slice) {
+            aelis$hasTearCard = inspectProviders.getAsBoolean();
+            aelis$checkedProviders = network;
+            aelis$providerSlice = slice;
+        }
+        return aelis$hasTearCard;
+    }
+
+    @Inject(method = "simulateFor", at = @At("HEAD"))
+    private void aelis$startSlice(int microseconds, CallbackInfoReturnable<Boolean> callback) {
+        if (!appliedenhancements$useAelis) return;
+        long budgetNanos = microseconds * 1000L;
+        // Preserve native pause checks and the pack's throughput setting. Cap prolonged slices
+        // at a share of half a normal tick, distributed in the same proportions as AE2's budget.
+        long totalMicros = Math.max(1L, appeng.core.AEConfig.instance().getCraftingCalculationTimePerTick() * 1000L);
+        long maxSlice = 25_000_000L * Math.min(microseconds, totalMicros) / totalMicros;
+        aelis$sliceDeadline = System.nanoTime() + Math.max(budgetNanos, maxSlice);
+    }
+
+    @Inject(method = "handlePausing", at = @At("HEAD"))
+    private void aelis$checkSliceDeadline(CallbackInfo callback) {
+        // Some integrations check AE2's stopwatch only once every 100,000 operations.
+        // One deep traversal can otherwise hold the server in simulateFor for seconds.
+        long deadline = aelis$sliceDeadline;
+        if (deadline != 0 && System.nanoTime() - deadline >= 0) incTime = Integer.MAX_VALUE;
+    }
+
+    @Override public Set<AEKey> aelis$patternMisses(ICraftingService service) {
+        long slice = aelis$sliceDeadline;
+        if (slice == 0 || service != molecularmanipulator$craftingService) return null;
+        // The server may change providers or their fuzzy filters between simulation slices.
+        if (aelis$missingPatterns == null) aelis$missingPatterns = new HashSet<>();
+        if (aelis$lookupSlice != slice) {
+            aelis$missingPatterns.clear();
+            aelis$lookupSlice = slice;
+        }
+        return aelis$missingPatterns;
+    }
+
+    @Override public void aelis$compatibilityStep() throws InterruptedException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+        handlePausing();
+        if (++aelis$compatibilitySteps > AELIS_MAX_COMPATIBILITY_STEPS) {
+            throw new IllegalStateException("Crafting compatibility execution exceeded " + AELIS_MAX_COMPATIBILITY_STEPS + " work steps");
+        }
+        if (molecularmanipulator$calculationProgress != null) molecularmanipulator$calculationProgress.workStep();
+    }
+
     @Unique
     private static final int MOLECULARMANIPULATOR_MAX_BACKGROUND_CALCULATIONS =
             Math.max(1, Math.min(8, Runtime.getRuntime().availableProcessors() / 2));
@@ -102,8 +167,8 @@ public abstract class AelisCraftingCalculationMixin implements AelisCalculationA
         var submitted = CraftingSubmissionScope.request();
         appliedenhancements$useAelis = PlannerIntegration.enabled() || ExactRequestScope.current() != null
                 || submitted != null && submitted.output().equals(output.what());
-        if (!appliedenhancements$useAelis) return;
         molecularmanipulator$calculationProgress = CraftingSubmissionScope.progress();
+        if (!appliedenhancements$useAelis) return;
         if (submitted != null && submitted.output().equals(output.what())
                 && submitted.amount().bitLength() > 63
                 && output.amount() == Long.MAX_VALUE) {
@@ -118,7 +183,24 @@ public abstract class AelisCraftingCalculationMixin implements AelisCalculationA
     private ICraftingPlan molecularmanipulator$trackAelisCalculation(
             Operation<ICraftingPlan> original) {
         try (var mode = new PlannerIntegration.PlanningScope(appliedenhancements$useAelis)) {
-            return appliedenhancements$useAelis ? appliedenhancements$runAelis(original) : original.call();
+            if (appliedenhancements$useAelis) {
+                var previous = ACTIVE.get();
+                ACTIVE.set(this);
+                try {
+                    return appliedenhancements$runAelis(original);
+                } finally {
+                    if (previous == null) ACTIVE.remove(); else ACTIVE.set(previous);
+                }
+            }
+            var progress = molecularmanipulator$calculationProgress;
+            try {
+                var plan = original.call();
+                if (progress != null) progress.complete(molecularmanipulator$finalCalculationPath(plan));
+                return plan;
+            } catch (RuntimeException | Error failure) {
+                molecularmanipulator$finishFailedProgress(progress, failure);
+                throw failure;
+            }
         }
     }
 
@@ -165,11 +247,7 @@ public abstract class AelisCraftingCalculationMixin implements AelisCalculationA
             }
             ICraftingPlan plan = original.call();
             if (progress != null) {
-                if (molecularmanipulator$finalCalculationPath(plan) == AelisCalculationPath.AELIS) {
-                    progress.complete(AelisCalculationPath.AELIS);
-                } else {
-                    progress.stopTracking();
-                }
+                progress.complete(molecularmanipulator$finalCalculationPath(plan));
             }
             return plan;
         } catch (RuntimeException | Error failure) {
@@ -216,10 +294,7 @@ public abstract class AelisCraftingCalculationMixin implements AelisCalculationA
         AelisCalculationPath carriedPath = plan instanceof AelisCalculationPathCarrier carrier
                 ? carrier.molecularmanipulator$getCalculationPath()
                 : null;
-        if (carriedPath == AelisCalculationPath.AELIS) {
-            return AelisCalculationPath.AELIS;
-        }
-        return AelisCalculationPath.AE2_NATIVE;
+        return carriedPath != null && carriedPath.isAelisAttempt() ? carriedPath : AelisCalculationPath.AE2_NATIVE;
     }
 
     @Unique
@@ -385,10 +460,16 @@ public abstract class AelisCraftingCalculationMixin implements AelisCalculationA
             // Let AE2 end the attempt without treating its long projection as exact.
             throw new CraftBranchFailure(getOutput(), requestedAmount);
         }
-        if (progress != null) {
-            progress.stopTracking();
+        if (progress != null) progress.beginCompatibility();
+        var exact = ExactRequestScope.current();
+        var submission = ExactRequestScope.matchingSubmission(tree, requestedAmount);
+        if (submission != null) exact = submission.request();
+        if (exact != null && exact.amount().bitLength() > 63) {
+            throw new ArithmeticException("Exact crafting quantity exceeds compatibility range: " + exact.amount());
         }
-        original.call(tree, inventory, requestedAmount, containerItems);
+        com.github.appliedenhancements.crafting.aelis.AelisCompatibilityExecutor.request(
+                tree, inventory, requestedAmount, containerItems);
+        molecularmanipulator$calculationPath = AelisCalculationPath.AE2_FALLBACK;
     }
 
     @Unique
@@ -431,14 +512,16 @@ public abstract class AelisCraftingCalculationMixin implements AelisCalculationA
             boolean simulation, long amount,
             CallbackInfoReturnable<CraftingPlan> callback) {
         var submitted = ExactRequestScope.appliedSubmission();
-        if (submitted == null && molecularmanipulator$calculationPath != AelisCalculationPath.AELIS) return;
+        var path = submitted != null ? AelisCalculationPath.AELIS : molecularmanipulator$calculationPath;
+        if (!path.isAelisAttempt()) return;
         var plan = callback.getReturnValue();
         if ((Object) plan instanceof AelisCalculationPathCarrier carrier) {
             // An external API caller may already have attached the actual path.
             if (carrier.molecularmanipulator$getCalculationPath() != AelisCalculationPath.AELIS) {
-                carrier.molecularmanipulator$setCalculationPath(AelisCalculationPath.AELIS);
+                carrier.molecularmanipulator$setCalculationPath(path);
             }
         }
+        if (path != AelisCalculationPath.AELIS) return;
         var exact = submitted != null ? submitted : ExactRequestScope.current();
         if (exact != null && plan != null && plan.finalOutput().amount() == exact.projection()
                 && (Object) plan instanceof AelisBigIntegerCraftAmountsCarrier carrier) {
@@ -450,6 +533,7 @@ public abstract class AelisCraftingCalculationMixin implements AelisCalculationA
     private void molecularmanipulator$beginCraftAttempt(
             boolean simulation, long amount,
             CallbackInfoReturnable<CraftingPlan> callback) {
+        aelis$compatibilitySteps = 0;
         var progress = molecularmanipulator$calculationProgress;
         if (progress != null) {
             progress.beginAttempt(simulation);
@@ -463,9 +547,6 @@ public abstract class AelisCraftingCalculationMixin implements AelisCalculationA
             CraftingCalculation calculation,
             long amount,
             Operation<CraftingPlan> original) {
-        if (molecularmanipulator$calculationPath != AelisCalculationPath.AELIS) {
-            return original.call(inventory, calculation, amount);
-        }
         var progress = molecularmanipulator$calculationProgress;
         if (progress != null) {
             progress.beginBuildingPlan();
