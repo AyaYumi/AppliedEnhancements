@@ -16,7 +16,7 @@ import appeng.me.helpers.PlayerSource;
 import appeng.menu.me.crafting.CraftConfirmMenu;
 import com.appliedenhancements.api.AelisCraftingRequest;
 import com.appliedenhancements.api.AelisExactRequest;
-import com.appliedenhancements.config.PlannerIntegration;
+import com.appliedenhancements.ae2.GridPlanningMenu;
 import com.appliedenhancements.network.AelisPlanGraphPayload;
 import com.appliedenhancements.network.AelisPlanGraphRequest;
 import com.appliedenhancements.plan.AelisPlanGraph;
@@ -541,8 +541,8 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
     @WrapMethod(method = "replan")
     private void appliedenhancements$admitExactReplan(Operation<Void> original) {
         var menu = (CraftConfirmMenu) (Object) this;
-        if (appliedenhancements$submittedQuantity != null && !PlannerIntegration.enabled()
-                && menu.getPlayer() instanceof ServerPlayer player) {
+        if (appliedenhancements$submittedQuantity != null && menu.getPlayer() instanceof ServerPlayer player
+                && !GridPlanningMenu.enabled(menu)) {
             // The host only saved an int projection. Reject the new calculation, not the existing plan.
             // Leave the failed-submit dialog so the previous confirmed plan can still be viewed or retried.
             menu.clearError();
@@ -556,7 +556,7 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
 
     @WrapMethod(method = "goBack")
     private void appliedenhancements$keepSubmittedQuantity(Operation<Void> original) {
-        if (appliedenhancements$submittedQuantity != null && !PlannerIntegration.enabled()) {
+        if (appliedenhancements$submittedQuantity != null && !GridPlanningMenu.enabled(this)) {
             var menu = (CraftConfirmMenu) (Object) this;
             if (!menu.isClientSide()) {
                 // Do not prefill a new native order with the truncated value of the disabled exact request.

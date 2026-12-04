@@ -68,7 +68,8 @@ public abstract class CraftingPlanSummaryMixin {
     private static void appliedenhancements$enhanceMaterialCalculation(
             IGrid grid, IActionSource actionSource, ICraftingPlan job,
             CallbackInfoReturnable<CraftingPlanSummary> callback) {
-        if (!PlannerIntegration.enabled() || !Config.ENABLE_ENHANCED_MATERIAL_CALCULATION.get()) {
+        if (!Config.ENABLE_ENHANCED_MATERIAL_CALCULATION.get() || !PlannerIntegration.enabled()
+                && !com.appliedenhancements.runtime.AelisJobBatchDispatch.planned(job)) {
             return;
         }
 

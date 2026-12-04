@@ -22,6 +22,7 @@
     "AE2WTLibCraftingTerminalHandlerMixin",
     "AECraftingPatternInputMixin",
     "CraftAmountMenuMixin",
+    "GridPlanningMenuMixin",
     "CraftConfirmMenuMixin",
     "CraftingCPUClusterCycleAwareMixin",
     "CraftingCpuLogicBatchMixin",

@@ -35,7 +35,7 @@ public abstract class CraftConfirmScreenMixin {
                 return Component.translatable("gui.appliedenhancements.plan.cancelled");
             if (progress.phase() == CraftingCalculationProgressPhase.COMPLETED)
                 return Component.translatable("gui.appliedenhancements.plan.receiving");
-            if (progress.active() && ServerConfigSyncState.isProgressDisplayEnabled()) {
+            if (progress.active() && ServerConfigSyncState.isProgressDisplayEnabled(screen.getMenu())) {
                 return CraftingPathPresentation.progressTitle(progress);
             }
         }
@@ -51,7 +51,7 @@ public abstract class CraftConfirmScreenMixin {
         Component pathLabel = Component.translatable(
                 "gui.appliedenhancements.calculation_result.path.aelis")
                 .withStyle(CraftingPathPresentation.titleStyle());
-        if (ServerConfigSyncState.isProgressDisplayEnabled()
+        if (ServerConfigSyncState.isProgressDisplayEnabled(screen.getMenu())
                 && screen.getMenu() instanceof CraftingCalculationProgressMenuBridge progressBridge) {
             var progress = progressBridge.molecularmanipulator$getCalculationProgress();
             if (progress.phase() == CraftingCalculationProgressPhase.COMPLETED) {
@@ -83,7 +83,7 @@ public abstract class CraftConfirmScreenMixin {
             int mouseY,
             CallbackInfo callback) {
         var screen = (CraftConfirmScreen) (Object) this;
-        if (!ServerConfigSyncState.isProgressDisplayEnabled()
+        if (!ServerConfigSyncState.isProgressDisplayEnabled(screen.getMenu())
                 || screen.getMenu().getPlan() != null
                 || !(screen.getMenu() instanceof CraftingCalculationProgressMenuBridge bridge)) {
             return;

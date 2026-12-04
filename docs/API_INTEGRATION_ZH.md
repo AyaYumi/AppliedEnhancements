@@ -21,6 +21,8 @@ AELIS 默认关闭。按需要选择开启方式。
 
 开关切换后，已注册的钩子和网络编解码器保持不变。开关决定新的计算能否使用 AELIS。已经受理的计算、已有的 AELIS 计划和 CPU 订单，以及存档中的循环状态，仍可按原方式规划或执行。
 
+在支持按网络启用 AELIS 的 `1.2.0` 构建中，模组可在通用初始化时调用 `AelisPlannerControlApi.registerGridProvider` 注册 `Predicate<IGrid>`。注册后，无论全局开关如何，只有至少一个判定返回 true 的网络可用 AELIS。没有注册判定时沿用全局设置。逻辑服务端在读取合成库存快照前检查发起请求的网络。用 `AelisPlannerControlApi.isEnabled(grid)` 查询该网络能否受理新的 AELIS 计算。`/aelis` 显示全局开关。
+
 从 `1.2.0` 起，在计算构造器完全返回后，调用
 `AelisPlannerControlApi.isAelisAdmitted(CraftingCalculation calculation)` 读取构造时保存的受理快照。
 公共桥接口 `AelisCalculationAdmission.aelis$isAelisAdmitted()` 直接读取已有快照。
@@ -87,7 +89,7 @@ AelisExecutionRequirement requirement = metadata.executionRequirement();
 
 `Result.shouldFallback()` 为 true 时，用 `fallbackCategory()` 判断怎样处理。AELIS 和旧的 MaxFast 都会返回稳定的 `AelisFallbackReason` 分类。未知原因归为 `OTHER`，异常归为 `INTERNAL_ERROR`，成功或分支失败归为 `NONE`。原始诊断文本可以留给日志。
 
-总开关开启时，可以将 `crafting.aelis.enable_big_integer_planning` 设为 `false` 来调整自动 AELIS 规划的计算精度。显式调用精确服务的请求仍保留完整精度。总开关关闭时，无论此选项为何值，都不能调用精确服务启动计算。
+在启用 AELIS 的网络中，`crafting.aelis.enable_big_integer_planning` 控制自动规划的计算精度。显式调用精确服务时，两种取值都保留完整精度。精确服务会拒绝来自未启用 AELIS 网络的请求。
 
 ## 开发环境依赖
 

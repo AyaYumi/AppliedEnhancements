@@ -32,7 +32,7 @@ public final class AelisExactCraftingPlanApi {
      */
     public static ICraftingPlan attachExecutionMetadata(ICraftingPlan plan, BigInteger output,
             Map<IPatternDetails, BigInteger> tasks, Map<AEKey, BigInteger> infiniteInputs) {
-        if (!PlannerIntegration.enabled()) return plan;
+        if (!PlannerIntegration.planningEnabled()) return plan;
         // Reject an unreadable metadata replacement before touching the complete original plan.
         if (output == null || output.signum() <= 0 || tasks == null || infiniteInputs == null
                 || tasks.entrySet().stream().anyMatch(entry -> entry.getKey() == null

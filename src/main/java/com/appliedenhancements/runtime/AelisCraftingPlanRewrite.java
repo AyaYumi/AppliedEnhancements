@@ -16,7 +16,7 @@ public final class AelisCraftingPlanRewrite {
 
     public static ICraftingPlan rewriteOrdinaryPatterns(
             ICraftingPlan plan, UnaryOperator<ICraftingPlan> rewrite) {
-        if (!PlannerIntegration.enabled()) return plan;
+        if (!PlannerIntegration.planningEnabled() && !AelisJobBatchDispatch.planned(plan)) return plan;
         try { return rewriteKnownPatterns(plan, rewrite); }
         catch (RuntimeException | LinkageError unavailable) { return plan; }
     }

@@ -26,19 +26,25 @@ public final class AelisExactCraftingService {
     /** Call on the server thread: the calculation constructor snapshots the network here. */
     public static Future<ICraftingPlan> begin(Level level, ICraftingSimulationRequester requester,
             AEKey output, BigInteger amount) {
-        requireEnabled();
+        requireEnabled(level, requester);
         return beginEnabled(level, requester, AelisCraftingRequest.of(output, amount));
     }
 
     /** Begins an exact calculation from the shared validated request object. */
     public static Future<ICraftingPlan> begin(Level level, ICraftingSimulationRequester requester,
             AelisCraftingRequest request) {
-        requireEnabled();
+        requireEnabled(level, requester);
         return beginEnabled(level, requester, request);
     }
 
-    private static void requireEnabled() {
-        if (!PlannerIntegration.enabled()) throw new IllegalStateException("AELIS planner integration is disabled");
+    private static void requireEnabled(Level level, ICraftingSimulationRequester requester) {
+        if (AelisPlannerControlApi.isEnabled(null)) return;
+        if (level != null && !level.isClientSide && level.getServer() != null && level.getServer().isSameThread()
+                && requester != null) {
+            var node = requester.getGridNode();
+            if (node != null && AelisPlannerControlApi.isEnabled(node.getGrid())) return;
+        }
+        throw new IllegalStateException("AELIS planner integration is disabled");
     }
 
     private static Future<ICraftingPlan> beginEnabled(Level level, ICraftingSimulationRequester requester,

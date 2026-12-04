@@ -5,6 +5,8 @@ import appeng.api.networking.crafting.CalculationStrategy;
 import appeng.api.networking.crafting.ICraftingPlan;
 import appeng.api.networking.crafting.ICraftingService;
 import appeng.api.networking.crafting.ICraftingSimulationRequester;
+import appeng.api.networking.security.IActionSource;
+import appeng.api.networking.storage.IStorageService;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
@@ -13,7 +15,9 @@ import appeng.crafting.CraftingCalculation;
 import appeng.crafting.CraftingPlan;
 import appeng.crafting.CraftingTreeNode;
 import appeng.crafting.inv.CraftingSimulationState;
+import appeng.crafting.inv.NetworkCraftingSimulationState;
 import com.appliedenhancements.api.AelisCalculationAdmission;
+import com.appliedenhancements.api.AelisPlannerControlApi;
 import com.appliedenhancements.api.AelisCraftingPlanner;
 import com.appliedenhancements.api.AelisExactCraftingPlanApi;
 import com.appliedenhancements.api.AelisExactRequest;
@@ -27,6 +31,7 @@ import com.github.appliedenhancements.integration.ae2.AelisBigIntegerCraftAmount
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -165,8 +170,6 @@ public abstract class AelisCraftingCalculationMixin implements AelisCalculationA
             ICraftingSimulationRequester requester, GenericStack output,
             CalculationStrategy strategy, CallbackInfo callback) {
         var submitted = CraftingSubmissionScope.request();
-        appliedenhancements$useAelis = PlannerIntegration.enabled() || ExactRequestScope.current() != null
-                || submitted != null && submitted.output().equals(output.what());
         molecularmanipulator$calculationProgress = CraftingSubmissionScope.progress();
         if (!appliedenhancements$useAelis) return;
         if (submitted != null && submitted.output().equals(output.what())
@@ -177,6 +180,15 @@ public abstract class AelisCraftingCalculationMixin implements AelisCalculationA
         molecularmanipulator$craftingService = grid.getCraftingService();
         var source = requester.getActionSource();
         molecularmanipulator$interactiveRequest = source != null && source.player().isPresent();
+    }
+
+    @WrapOperation(method = "<init>", at = @At(value = "NEW", target = "appeng/crafting/inv/NetworkCraftingSimulationState"))
+    private NetworkCraftingSimulationState aelis$captureInventory(IStorageService storage, IActionSource source,
+            Operation<NetworkCraftingSimulationState> original, @Local(argsOnly = true) IGrid grid) {
+        appliedenhancements$useAelis = AelisPlannerControlApi.isEnabled(grid);
+        try (var scope = new PlannerIntegration.PlanningScope(appliedenhancements$useAelis)) {
+            return original.call(storage, source);
+        }
     }
 
     @WrapMethod(method = "run")

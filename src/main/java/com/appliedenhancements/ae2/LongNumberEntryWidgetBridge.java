@@ -7,5 +7,5 @@ import java.util.Optional;
 public interface LongNumberEntryWidgetBridge {
     Optional<BigInteger> appliedenhancements$getExactValue();
     void appliedenhancements$setExactValue(BigInteger value);
-    void appliedenhancements$enableExactInput();
+    void appliedenhancements$setInputMode(com.appliedenhancements.CraftingOrderMode mode);
 }

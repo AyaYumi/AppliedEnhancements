@@ -1,7 +1,9 @@
 package com.appliedenhancements.network;
 
+import appeng.menu.AEBaseMenu;
 import com.appliedenhancements.Config;
 import com.appliedenhancements.CraftingOrderMode;
+import com.appliedenhancements.ae2.GridPlanningMenu;
 import com.appliedenhancements.config.PlannerIntegration;
 import org.jetbrains.annotations.ApiStatus;
 
@@ -20,8 +22,16 @@ public final class ServerConfigSyncState {
         return PlannerIntegration.enabled() && current().craftingOrderMode().isEnabled();
     }
 
+    public static CraftingOrderMode craftingOrderMode(AEBaseMenu menu) {
+        return GridPlanningMenu.enabled(menu) ? current().craftingOrderMode() : CraftingOrderMode.DISABLED;
+    }
+
     public static long getMaxCraftingOrderAmount() {
         return Long.MAX_VALUE;
+    }
+
+    public static boolean isProgressDisplayEnabled(AEBaseMenu menu) {
+        return GridPlanningMenu.enabled(menu) && current().progressDisplayEnabled();
     }
 
     public static boolean isProgressDisplayEnabled() {

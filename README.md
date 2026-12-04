@@ -56,9 +56,11 @@ hooks need an in-game compatibility check.
 
 | Command | What it does |
 | --- | --- |
-| `/aelis` | Shows whether AELIS is currently enabled |
-| `/aelis true` | Enables AELIS for new calculations |
-| `/aelis false` | Sends new requests through AE2's native planning |
+| `/aelis` | Shows the global AELIS setting |
+| `/aelis true` | Enables the global AELIS setting |
+| `/aelis false` | Disables the global AELIS setting |
+
+If an add-on controls planning per grid, its rule determines which networks can use AELIS. For example, OmniSequence enables AELIS on networks with an online Omni CPU.
 
 Existing AELIS calculations and jobs keep the support they need when you switch
 it off. Multiplayer follows the server's setting, which is synchronized to

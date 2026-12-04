@@ -2,12 +2,13 @@ package com.appliedenhancements.mixin;
 
 import appeng.api.networking.security.IActionSource;
 import appeng.api.networking.storage.IStorageService;
-import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.crafting.inv.NetworkCraftingSimulationState;
 import com.appliedenhancements.config.PlannerIntegration;
+import com.appliedenhancements.runtime.ExactRequestScope;
 import com.appliedenhancements.runtime.ManualCraftingInventoryLock;
-import java.util.ArrayList;
+import com.appliedenhancements.storage.InfinitePlanningInventory;
+import com.appliedenhancements.storage.InfiniteStorageSupport;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -27,20 +28,10 @@ public abstract class NetworkCraftingSimulationStateInventoryLockMixin {
             IStorageService storage,
             IActionSource source,
             CallbackInfo callback) {
-        if (!PlannerIntegration.enabled() && com.appliedenhancements.runtime.ExactRequestScope.current() == null) return;
-        var infinite = (com.appliedenhancements.storage.InfinitePlanningInventory) this;
-        var sentinelKeys = new ArrayList<AEKey>();
-        for (var entry : this.list) {
-            if (entry.getLongValue() == Long.MAX_VALUE) {
-                sentinelKeys.add(entry.getKey());
-            }
-        }
-        infinite.appliedenhancements$infiniteKeys().addAll(
-                com.appliedenhancements.storage.InfiniteStorageSupport.snapshot(
-                        storage.getInventory(), source, sentinelKeys));
-        com.appliedenhancements.storage.InfiniteStorageSupport.reconcilePlanningSnapshot(
-                this.list, storage.getInventory(), source, infinite.appliedenhancements$infiniteKeys());
-        ManualCraftingInventoryLock.subtractReservations(
-                storage.getInventory(), this.list);
+        if (!PlannerIntegration.planningEnabled() && ExactRequestScope.current() == null) return;
+        var inventory = storage.getInventory();
+        var infinite = (InfinitePlanningInventory) this;
+        InfiniteStorageSupport.capturePlanningSnapshot(list, inventory, source, infinite.appliedenhancements$infiniteKeys());
+        ManualCraftingInventoryLock.subtractReservations(inventory, list);
     }
 }

@@ -22,6 +22,8 @@ The command and API apply to the whole process and leave the config file unchang
 
 Both modes keep the same hooks and network codec registered. The switch controls whether new calculations can start with AELIS. Calculations that already started, existing AELIS plans and CPU jobs, and saved cycle state keep their planning or execution support.
 
+In the grid-aware build of `1.2.0`, register a `Predicate<IGrid>` with `AelisPlannerControlApi.registerGridProvider` during common setup to control planning by network. Once registered, at least one provider must accept the requesting grid, regardless of the global switch. With no providers, the global setting applies. The logical server checks the grid before taking the inventory snapshot. Use `AelisPlannerControlApi.isEnabled(grid)` to check that grid. `/aelis` reports the global setting.
+
 Since `1.2.0`, call `AelisPlannerControlApi.isAelisAdmitted(CraftingCalculation calculation)`
 after the calculation constructor has fully returned to read its construction-time admission snapshot.
 The public `AelisCalculationAdmission.aelis$isAelisAdmitted()` bridge reads the existing snapshot.
@@ -88,7 +90,7 @@ Check `requirement.requiresExactExecution()` to see whether output, pattern coun
 
 When `Result.shouldFallback()` is true, use `fallbackCategory()` to decide how to handle it. AELIS and legacy MaxFast both return a stable `AelisFallbackReason`. Unknown reasons map to `OTHER`, errors to `INTERNAL_ERROR`, and success or branch failure to `NONE`. Keep the original diagnostic text for logs.
 
-With the master switch on, you can set `crafting.aelis.enable_big_integer_planning` to `false` to change the arithmetic used by automatic AELIS planning. Explicit exact service requests still use full precision. With the master switch off, the exact service remains unavailable regardless of this setting.
+On an AELIS-enabled grid, `crafting.aelis.enable_big_integer_planning` controls the arithmetic used by automatic planning. Explicit exact service requests retain full precision with either value. The exact service rejects requests from ineligible grids.
 
 ## Development dependency
 

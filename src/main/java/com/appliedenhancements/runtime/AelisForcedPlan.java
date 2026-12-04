@@ -16,7 +16,7 @@ public final class AelisForcedPlan {
     private AelisForcedPlan() {}
 
     public static ICraftingPlan prepare(ICraftingPlan source) {
-        if (!PlannerIntegration.enabled() || !source.simulation()) return source;
+        if (!source.simulation() || !PlannerIntegration.enabled() && !AelisJobBatchDispatch.planned(source)) return source;
         var missing = new LinkedHashMap<AEKey, BigInteger>();
         source.missingItems().forEach(entry ->
                 missing.put(entry.getKey(), BigInteger.valueOf(entry.getLongValue())));

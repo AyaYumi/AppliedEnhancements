@@ -20,9 +20,11 @@ Operators can also change the running setting during play.
 
 | Command | Action |
 | --- | --- |
-| `/aelis` | Show the current setting |
-| `/aelis true` | Enable AELIS for new calculations |
-| `/aelis false` | Use native AE2 planning for new requests |
+| `/aelis` | Show the global setting |
+| `/aelis true` | Turn the global setting on |
+| `/aelis false` | Turn the global setting off |
+
+When an add-on registers a grid provider, eligibility for new calculations follows the requesting grid with either setting.
 
 Commands and `AelisPlannerControlApi.setEnabled(...)` change the running value.
 Edit the config file to keep a default after restarting. A common config reload
@@ -30,7 +32,7 @@ applies the saved value again. Multiplayer clients follow the server's setting.
 
 Calculations already accepted by AELIS and existing AELIS jobs keep their
 planning and execution support after switching off. To recalculate an exact
-request from an old confirmation screen, enable AELIS again. Both settings use
+request from an old confirmation screen, its grid must currently allow AELIS. Both settings use
 network protocol `13`, and the server synchronizes live changes to clients.
 The standalone enhanced ME devices work with either setting.
 
@@ -278,16 +280,18 @@ enable_automatic_planner = true
 
 | 命令 | 作用 |
 | --- | --- |
-| `/aelis` | 查看当前状态 |
-| `/aelis true` | 为新的合成计算启用 AELIS |
-| `/aelis false` | 让新的请求使用 AE2 原生规划 |
+| `/aelis` | 查看全局开关 |
+| `/aelis true` | 打开全局开关 |
+| `/aelis false` | 关闭全局开关 |
+
+附属模组注册网络判定后，在这两种设置下都由发起请求的网络决定是否启用 AELIS。
 
 命令和 `AelisPlannerControlApi.setEnabled(...)` 修改本次运行中的状态。
 要保留重启后的默认值，请修改配置文件。重新加载通用配置后，会再次使用文件中保存的值。
 联机时以服务端为准，服务端会把实时开关同步给客户端，两种状态都使用网络协议 `13`。
 
 关闭后，已经被 AELIS 接受的计算和已有订单继续获得规划、执行支持。
-如果要在旧确认页重新计算精确数量的请求，请先重新开启 AELIS。
+在旧确认页重新计算精确数量的请求时，该网络须仍可使用 AELIS。
 增强 ME 设备在两种状态下都可使用。
 
 ### 恢复脱离的订单

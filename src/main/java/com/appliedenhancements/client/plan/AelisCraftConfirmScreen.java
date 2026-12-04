@@ -818,7 +818,7 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
                 clipped(g, label, 20, 125, barWidth, MUTED);
                 return;
             }
-            if (progress.active() && ServerConfigSyncState.isProgressDisplayEnabled()) {
+            if (progress.active() && ServerConfigSyncState.isProgressDisplayEnabled(menu)) {
                 label = CraftingPathPresentation.progressTitle(progress);
                 if (progress.hasKnownTotal()) {
                     filled = progress.totalUnits() == 0 ? barWidth : (int) Math.min(barWidth,

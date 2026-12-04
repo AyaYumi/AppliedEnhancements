@@ -1,5 +1,7 @@
 package com.appliedenhancements;
 
+import com.appliedenhancements.network.GridPlanningMenuPayload;
+
 import java.util.UUID;
 
 import appeng.api.networking.security.IActionSource;
@@ -148,6 +150,7 @@ public class AppliedEnhancements {
     private void registerPayloads(final RegisterPayloadHandlersEvent event) {
         final PayloadRegistrar registrar = event.registrar("13");
         NetworkHandler.register(registrar);
+        registrar.optional().playToClient(GridPlanningMenuPayload.TYPE, GridPlanningMenuPayload.STREAM_CODEC, GridPlanningMenuPayload::handle);
         ServerConfigSyncPayload.register(registrar);
         CraftingCalculationProgressPayload.register(registrar);
         CraftingCalculationPathPayload.register(registrar);

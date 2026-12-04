@@ -41,9 +41,11 @@ NeoForge **21.1.238+**。ExtendedAE、AE2WTLib、AdvancedAE、Data Energistics
 
 | 命令 | 作用 |
 | --- | --- |
-| `/aelis` | 查看 AELIS 当前是否开启 |
-| `/aelis true` | 为新的合成计算启用 AELIS |
-| `/aelis false` | 让新的合成请求使用 AE2 原生规划 |
+| `/aelis` | 查看 AELIS 全局开关 |
+| `/aelis true` | 打开 AELIS 全局开关 |
+| `/aelis false` | 关闭 AELIS 全局开关 |
+
+附属模组接管按网络规划时，由其规则决定哪些网络使用 AELIS。例如，万象构序只为接入在线 Omni CPU 的网络启用 AELIS。
 
 关闭后，已经开始的 AELIS 计算和订单会继续获得所需支持。联机时以服务端的开关为准，
 服务端会把当前状态同步给客户端。
