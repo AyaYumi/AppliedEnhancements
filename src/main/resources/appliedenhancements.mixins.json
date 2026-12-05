@@ -49,6 +49,7 @@
     "InfiniteCraftingSimulationMixin",
     "DelegatingMEInventoryAccessor",
     "NetworkCraftingSimulationStateInventoryLockMixin",
+    "PlanningStorageServiceMixin",
     "AelisCraftingCalculationMixin",
     "AelisCraftingTreeNodeAccessor",
     "AelisNativeMissingMixin",

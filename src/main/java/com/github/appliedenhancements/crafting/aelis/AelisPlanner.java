@@ -37,6 +37,7 @@ import com.github.appliedenhancements.integration.ae2.AelisCyclicCraftingTracker
 import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -48,6 +49,7 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 public final class AelisPlanner {
     private static final long MAX_LINEAR_NATIVE_BOUNDARY_ITEMS = 8_192L;
@@ -213,14 +215,6 @@ public final class AelisPlanner {
                         graph.logicalNodeCount, graph.requiresNativeNodeCount(),
                         compileNanos, System.nanoTime() - startedAt);
             } catch (CraftBranchFailure failure) {
-                if (graph.hasOrderedChoices()) {
-                    return Result.branchFailure(graph.nodes.size(), graph.mergedOccurrences,
-                            graph.barrierCount, compileNanos,
-                            System.nanoTime() - startedAt, failure);
-                }
-                // Reusable-only graphs have no later recipe candidate whose
-                // result AE2 could change. Propagate the exact branch failure
-                // directly and avoid repeating the same deterministic tree.
                 return Result.branchFailure(graph.nodes.size(), graph.mergedOccurrences,
                         graph.barrierCount, compileNanos, System.nanoTime() - startedAt, failure);
             } catch (Fallback fallback) {
@@ -630,12 +624,6 @@ public final class AelisPlanner {
         }
     }
 
-    /**
-     * Tries a whole-graph integer plan when the key-level dependency graph is
-     * cyclic and every reachable producer exposes a complete exact candidate
-     * set. The solver sees all shared demands before any inventory mutation,
-     * so one startup seed can serve every occurrence of the same cycle.
-     */
     /** Builds the validated model shared by real and simulated global attempts. */
     private static Map<AEKey, List<AelisCyclicDemandSolver.Variant<AEKey, CompiledCandidate>>>
             buildGlobalCyclicVariants(Graph graph, CraftingSimulationState parent,
@@ -645,30 +633,37 @@ public final class AelisPlanner {
         if (graph.cyclicModel == null) {
             return null;
         }
+        return validateGlobalCycleTemplates(graph, parent, pauseCheckpoint, null)
+                ? graph.cyclicModel.variants() : null;
+    }
+
+    private static boolean validateGlobalCycleTemplates(Graph graph, CraftingSimulationState parent,
+            PauseCheckpoint pauseCheckpoint, Set<AEKey> produced) throws InterruptedException {
         for (Node node : graph.nodes) {
             checkInterrupted();
-            if (!node.reachable) continue;
+            if (!node.reachable || produced != null && !produced.contains(node.key)) continue;
             for (CompiledCandidate candidate : node.compiledCandidates) {
                 checkInterrupted();
                 if (candidate.observedPatternSemantics != null
                         && !candidate.observedPatternSemantics.matches(candidate.details)) {
-                    return null;
+                    return false;
                 }
                 for (OrderedGraphInput input : candidate.orderedInputs) {
                     checkInterrupted();
                     GraphConsumableInput consumable = input.consumableInput;
                     if (!validateSparseConsumableTemplates(
                             graph.nodes.get(consumable.childIndex), consumable.child,
-                            parent, pauseCheckpoint)) return null;
+                            parent, pauseCheckpoint)) return false;
                 }
             }
         }
         for (LocalCyclicRegion local : graph.cyclicRegions) {
             checkInterrupted();
+            if (produced != null && Collections.disjoint(produced, local.model.keys())) continue;
             for (GraphConsumableInput input : local.restoredInputs.values()) {
                 checkInterrupted();
                 if (input.substituteInput || !validateSparseConsumableTemplates(
-                        graph.nodes.get(input.childIndex), input.child, parent, pauseCheckpoint)) return null;
+                        graph.nodes.get(input.childIndex), input.child, parent, pauseCheckpoint)) return false;
             }
             for (var variants : local.model.variants().values()) {
                 checkInterrupted();
@@ -679,23 +674,23 @@ public final class AelisPlanner {
                     if (!rawCyclePatternStillAvailable(graph.craftingService, candidate.details)
                             || candidate.observedPatternSemantics != null
                                     && !candidate.observedPatternSemantics.matches(candidate.details)) {
-                        return null;
+                        return false;
                     }
                     for (RawCycleInput rawInput : candidate.rawCycleInputs) {
                         checkInterrupted();
-                        if (!validateRawCycleInput(rawInput)) return null;
+                        if (!validateRawCycleInput(rawInput)) return false;
                     }
                     for (OrderedGraphInput input : candidate.orderedInputs) {
                         checkInterrupted();
                         GraphConsumableInput consumable = input.consumableInput;
                         if (!validateSparseConsumableTemplates(
                                 graph.nodes.get(consumable.childIndex), consumable.child,
-                                parent, pauseCheckpoint)) return null;
+                                parent, pauseCheckpoint)) return false;
                     }
                 }
             }
         }
-        return graph.cyclicModel.solver.variants();
+        return true;
     }
 
     private static void prepareGlobalCyclicModel(Graph graph,
@@ -704,25 +699,7 @@ public final class AelisPlanner {
         if (graph.cyclicModelPrepared) return;
         var variants = compileGlobalCyclicVariants(graph, checkpoint);
         if (variants != null && containsKeyLevelCycle(variants, checkpoint)) {
-            var inventoryKeys = new LinkedHashSet<AEKey>();
-            for (Node node : graph.nodes) {
-                checkpoint.check();
-                if (node.reachable) inventoryKeys.add(node.key);
-            }
-            for (var entry : variants.entrySet()) {
-                checkpoint.check();
-                inventoryKeys.add(entry.getKey());
-                for (var variant : entry.getValue()) {
-                    checkpoint.check();
-                    for (var input : variant.inputs()) {
-                        checkpoint.check();
-                        inventoryKeys.add(input.key());
-                    }
-                }
-            }
-            graph.cyclicModel = new GlobalCyclicModel(
-                    AelisCyclicDemandSolver.Model.copyOf(variants, checkpoint),
-                    List.copyOf(inventoryKeys));
+            graph.cyclicModel = AelisCyclicDemandSolver.Model.copyOf(variants, checkpoint);
         }
         graph.cyclicModelPrepared = true;
     }
@@ -859,22 +836,18 @@ public final class AelisPlanner {
             KeyCounter stagedMissing, PauseCheckpoint pauseCheckpoint)
             throws InterruptedException, Fallback {
         try (var seedLease = AelisIgnoredSeedScope.lease(parent)) {
-        var variants = buildGlobalCyclicVariants(graph, parent, pauseCheckpoint);
-        if (variants == null) {
-            return false;
-        }
+        prepareGlobalCyclicModel(graph, () -> checkpoint(pauseCheckpoint));
         var model = graph.cyclicModel;
+        if (model == null) return false;
+        // Alternate candidates can change recipe priority. Validate the full choice set before selection.
+        if (graph.hasOrderedChoices() && buildGlobalCyclicVariants(graph, parent, pauseCheckpoint) == null) return false;
+        var variants = model.variants();
         Node root = graph.nodes.get(graph.rootIndex);
         var exactRequest = com.appliedenhancements.runtime.ExactRequestScope.current();
         BigInteger rootItems = cyclicRequestedItems(root.amount, requestedAmount);
-        var available = new LinkedHashMap<AEKey, BigInteger>();
-        for (AEKey key : model.inventoryKeys) {
-            checkInterrupted();
-            long amount = parent.extract(key, Long.MAX_VALUE, Actionable.SIMULATE);
-            if (amount > 0) {
-                available.put(key, BigInteger.valueOf(amount));
-            }
-        }
+        var available = new HashMap<AEKey, BigInteger>();
+        Function<AEKey, BigInteger> readStock = key -> available.computeIfAbsent(key,
+                item -> BigInteger.valueOf(parent.extract(item, Long.MAX_VALUE, Actionable.SIMULATE)));
 
         long startedAt = System.nanoTime();
         long budgetNanos = TimeUnit.MILLISECONDS.toNanos(
@@ -885,12 +858,12 @@ public final class AelisPlanner {
                 Config.CYCLE_SOLVER_MAX_SEARCH_STATES.get(),
                 deadline, Config.ENABLE_AELIS_BIG_INTEGER_PLANNING.get() || exactRequest != null);
         PreservedGlobalCyclePlan preserved = solveGlobalCyclePlan(
-                model.solver, root.key, rootItems, available, limits, Map.of());
+                model, root.key, rootItems, readStock, limits, Map.of());
         var result = preserved.result();
         if (result == null || !result.solved()) {
             return false;
         }
-        Set<CompiledCandidate> cyclicCraftingCandidates = model.solver.cyclicMembers();
+        Set<CompiledCandidate> cyclicCraftingCandidates = model.cyclicMembers();
         if (value(available, root.key).signum() == 0
                 && variants.getOrDefault(root.key, List.of()).stream().anyMatch(v -> cyclicCraftingCandidates.contains(v.id()))) {
             BigInteger missingSeed = value(result.plan().missing(), root.key);
@@ -898,7 +871,7 @@ public final class AelisPlanner {
                 long borrowed = seedLease.expose(root.key, missingSeed.longValue());
                 if (borrowed > 0) {
                     available.put(root.key, BigInteger.valueOf(parent.extract(root.key, Long.MAX_VALUE, Actionable.SIMULATE)));
-                    preserved = solveGlobalCyclePlan(model.solver, root.key, rootItems, available, limits,
+                    preserved = solveGlobalCyclePlan(model, root.key, rootItems, readStock, limits,
                             Map.of(root.key, BigInteger.valueOf(borrowed)));
                     result = preserved.result();
                 }
@@ -911,6 +884,16 @@ public final class AelisPlanner {
         AelisCyclicDemandSolver.Plan<AEKey, CompiledCandidate> plan = result.plan();
         if (!simulation && !plan.missing().isEmpty()) {
             return false;
+        }
+        if (!graph.hasOrderedChoices()) {
+            var produced = new HashSet<AEKey>();
+            for (var entry : variants.entrySet()) {
+                checkInterrupted();
+                if (entry.getValue().stream().anyMatch(v -> plan.firings().containsKey(v.id()))) {
+                    produced.add(entry.getKey());
+                }
+            }
+            if (!validateGlobalCycleTemplates(graph, parent, pauseCheckpoint, produced)) return false;
         }
         AelisCycleExecutionPlan cycleExecutionPlan = preserved.executionPlan();
 
@@ -1482,12 +1465,12 @@ public final class AelisPlanner {
             Map<AEKey, BigInteger> available,
             AelisCyclicDemandSolver.Limits limits) throws Fallback, InterruptedException {
         var model = AelisCyclicDemandSolver.Model.copyOf(variants, AelisPlanner::checkInterrupted);
-        return solveGlobalCyclePlan(model, rootKey, rootDemand, available, limits, Map.of());
+        return solveGlobalCyclePlan(model, rootKey, rootDemand, key -> value(available, key), limits, Map.of());
     }
 
     private static PreservedGlobalCyclePlan solveGlobalCyclePlan(
             AelisCyclicDemandSolver.Model<AEKey, CompiledCandidate> model,
-            AEKey rootKey, BigInteger rootDemand, Map<AEKey, BigInteger> available,
+            AEKey rootKey, BigInteger rootDemand, Function<AEKey, BigInteger> readStock,
             AelisCyclicDemandSolver.Limits limits, Map<AEKey, BigInteger> borrowedRootSeeds)
             throws Fallback, InterruptedException {
         // Borrowed final-output stock must be returned, not credited toward the new order.
@@ -1501,7 +1484,7 @@ public final class AelisPlanner {
             for (var entry : retainedSeeds.entrySet()) {
                 demands.merge(entry.getKey(), entry.getValue(), BigInteger::add);
             }
-            result = AelisCyclicDemandSolver.solve(model, demands, available, limits);
+            result = AelisCyclicDemandSolver.solveWithStock(model, demands, readStock, limits);
             if (!result.solved()) {
                 return new PreservedGlobalCyclePlan(
                         result, null, Map.copyOf(retainedSeeds), true);
@@ -7653,11 +7636,6 @@ public final class AelisPlanner {
         }
     }
 
-    private record GlobalCyclicModel(
-            AelisCyclicDemandSolver.Model<AEKey, CompiledCandidate> solver,
-            List<AEKey> inventoryKeys) {
-    }
-
     private record CycleKeyModel(
             AelisCyclicRegionDetector.KeyModel<AEKey, CompiledCandidate> model) {
     }
@@ -7690,17 +7668,12 @@ public final class AelisPlanner {
         private final long mergedOccurrences;
         private final int barrierCount;
         private final int orderedChoiceCount;
-        private final boolean contextSensitive;
-        private final boolean hasSubstituteInputs;
-        private final boolean hasReusableInputs;
-        private final boolean hasSecondaryOutputs;
-        private final boolean hasFixedRemainders;
         private final AelisExecutionPolicy.Scope scope;
         private final ICraftingService craftingService;
         private final List<LocalCyclicRegion> cyclicRegions;
         // Owned by one calculation session. Inventory and live pattern checks are never cached.
         private boolean cyclicModelPrepared;
-        private GlobalCyclicModel cyclicModel;
+        private AelisCyclicDemandSolver.Model<AEKey, CompiledCandidate> cyclicModel;
         private long restoredTreeNodes;
 
         private Graph(List<Node> nodes, int[] topologicalOrder, int rootIndex,
@@ -7725,13 +7698,10 @@ public final class AelisPlanner {
             this.mergedOccurrences = mergedOccurrences;
             this.barrierCount = barrierCount;
             this.orderedChoiceCount = orderedChoiceCount;
-            this.contextSensitive = contextSensitive;
-            this.hasSubstituteInputs = hasSubstituteInputs;
-            this.hasReusableInputs = hasReusableInputs;
-            this.hasSecondaryOutputs = nodes.stream().anyMatch(node -> node.reachable
+            boolean hasSecondaryOutputs = nodes.stream().anyMatch(node -> node.reachable
                     && (!node.secondaryOutputs.isEmpty() || node.compiledCandidates.stream()
                             .anyMatch(candidate -> !candidate.secondaryOutputs.isEmpty())));
-            this.hasFixedRemainders = nodes.stream().anyMatch(node -> node.reachable
+            boolean hasFixedRemainders = nodes.stream().anyMatch(node -> node.reachable
                     && (node.orderedInputs.stream().anyMatch(input -> !input.reusable()
                             && input.consumableInput.remainderKey != null)
                             || node.compiledCandidates.stream()
@@ -7772,6 +7742,8 @@ public final class AelisPlanner {
         }
 
         private AelisExecutionPolicy.Scope executionScope() {
+            // A cycle may only consume surplus from a batch whose inputs are already funded.
+            if (!cyclicRegions.isEmpty() || cyclicModel != null) return AelisExecutionPolicy.Scope.CONTEXTUAL_TRANSACTIONAL;
             return scope;
         }
 

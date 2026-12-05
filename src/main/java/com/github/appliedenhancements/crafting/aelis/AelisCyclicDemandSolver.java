@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Function;
 
 /**
  * Bounded integer demand solver for finite cyclic crafting graphs.
@@ -228,7 +229,7 @@ final class AelisCyclicDemandSolver<K, V> {
     static <K, V> Result<K, V> solve(Problem<K, V> problem, Limits limits) {
         var solver = new AelisCyclicDemandSolver<>(new Model<>(problem.variants), limits);
         try {
-            return solver.solveChecked(problem.demands, problem.available);
+            return solver.solveChecked(problem.demands, problem.available, null);
         } catch (InterruptedException cancelled) {
             Thread.currentThread().interrupt();
             return solver.failed(Failure.CANCELLED);
@@ -241,20 +242,28 @@ final class AelisCyclicDemandSolver<K, V> {
         var solver = new AelisCyclicDemandSolver<>(model, limits);
         return solver.solveChecked(
                 copyNonNegative(demands, "demand", AelisCyclicDemandSolver::checkInterrupted),
-                copyNonNegative(available, "available", AelisCyclicDemandSolver::checkInterrupted));
+                copyNonNegative(available, "available", AelisCyclicDemandSolver::checkInterrupted), null);
     }
 
-    private Result<K, V> solveChecked(Map<K, BigInteger> demands, Map<K, BigInteger> available)
+    static <K, V> Result<K, V> solveWithStock(Model<K, V> model, Map<K, BigInteger> demands,
+            Function<K, BigInteger> readStock, Limits limits) throws InterruptedException {
+        var solver = new AelisCyclicDemandSolver<>(model, limits);
+        return solver.solveChecked(demands, Map.of(), readStock);
+    }
+
+    private Result<K, V> solveChecked(Map<K, BigInteger> demands, Map<K, BigInteger> available,
+            Function<K, BigInteger> readStock)
             throws InterruptedException {
         checkInterrupted();
-        var result = solve(demands, available);
+        var result = solve(demands, available, readStock);
         checkInterrupted();
         return result;
     }
 
-    private Result<K, V> solve(Map<K, BigInteger> requested, Map<K, BigInteger> available)
+    private Result<K, V> solve(Map<K, BigInteger> requested, Map<K, BigInteger> knownStock,
+            Function<K, BigInteger> readStock)
             throws InterruptedException {
-        var topology = model.topologyFor(requested, available);
+        var topology = model.topologyFor(requested, knownStock);
         if (topology.largestComponent > limits.maxSccNodes) {
             return failed(Failure.SCC_NODE_LIMIT);
         }
@@ -266,6 +275,7 @@ final class AelisCyclicDemandSolver<K, V> {
         var minimumSeeds = new LinkedHashMap<K, BigInteger>();
         var surplus = new LinkedHashMap<K, BigInteger>();
         var cyclicSchedules = new ArrayList<List<ScheduleStep<K, V>>>();
+        var available = readStock == null ? knownStock : new HashMap<K, BigInteger>();
 
         for (var part : topology.inOrder) {
             if (!checkpoint()) {
@@ -276,6 +286,14 @@ final class AelisCyclicDemandSolver<K, V> {
                     key -> positive(demands.get(key)));
             if (!demanded) {
                 continue;
+            }
+            // All upstream consumers have now contributed their demand. Only a reached
+            // component needs stock, including its other members that can start the cycle.
+            if (readStock != null) {
+                for (K key : component) {
+                    checkInterrupted();
+                    available.put(key, readStock.apply(key));
+                }
             }
             boolean hasProducer = component.stream().anyMatch(
                     key -> !model.variants.getOrDefault(key, List.of()).isEmpty());

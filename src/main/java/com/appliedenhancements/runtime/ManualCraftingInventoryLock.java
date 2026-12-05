@@ -65,6 +65,12 @@ public final class ManualCraftingInventoryLock {
         available.removeZeros();
     }
 
+    /** Captures the deductions at admission, before the simulation moves to a worker. */
+    public static Map<AEKey, Long> snapshotReservations(MEStorage storage) {
+        var ledger = enabled() && storage != null ? ledger(storage) : null;
+        return ledger == null ? Map.of() : ledger.snapshot();
+    }
+
     /** Limits both real and simulated extraction while retaining reserved stock. */
     public static long limitExtraction(
             MEStorage storage,

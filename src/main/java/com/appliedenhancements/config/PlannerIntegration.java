@@ -41,6 +41,11 @@ public final class PlannerIntegration {
         return scope != null ? scope.enabled : enabled();
     }
 
+    public static boolean inAelisCalculation() {
+        var scope = PLANNING.get();
+        return scope != null && scope.enabled;
+    }
+
     public static final class PlanningScope implements AutoCloseable {
         private final PlanningScope previous = PLANNING.get();
         private final boolean enabled;
