@@ -7,7 +7,7 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-/** Used only by our independent confirmation view, never by the original screen. */
+/** Access to named controls in the mod's AE2 screens. */
 @Mixin(value = WidgetContainer.class, remap = false)
 public interface WidgetContainerAccessor {
     @Accessor("widgets")

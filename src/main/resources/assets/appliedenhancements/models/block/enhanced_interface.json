@@ -1,0 +1,4 @@
+{
+  "parent": "ae2:block/interface",
+  "textures": { "all": "appliedenhancements:block/enhanced_interface" }
+}

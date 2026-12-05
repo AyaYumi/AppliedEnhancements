@@ -3,13 +3,17 @@ package com.appliedenhancements.api;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.crafting.inv.ICraftingInventory;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.AelisCycleDispatch;
 import com.appliedenhancements.runtime.AelisCycleDispatchScope;
+import java.math.BigInteger;
 import java.util.Objects;
 
 /**
  * One CPU extraction attempt, shared by the first recipe, batch expansion and rollback.
  * Acquire inside the CPU's scheduling scope; do not reuse for another pattern/attempt.
+ * A runtime belonging to an accepted cycle keeps protecting its inputs and advancing
+ * its steps when integration is later disabled. Without a runtime, the original inventory is exposed.
  */
 public final class AelisBatchExecutionContext {
     private static final ThreadLocal<Dispatch> DISPATCH = new ThreadLocal<>();
@@ -49,9 +53,10 @@ public final class AelisBatchExecutionContext {
      * Validate and register the actual batch before handing materials to a provider,
      * including providers that commit through an API instead of pushPattern.
      * Call accepted() only once material ownership has transferred. Closing a rejected
-     * dispatch restores progress and the pending-output ledger.
+     * dispatch withdraws its expected production while preserving returns for earlier work.
      */
     public Dispatch beginDispatch(KeyCounter[] inputs, long crafts) {
+        if (runtime == null && !PlannerIntegration.enabled()) return Dispatch.INACTIVE;
         if (crafts <= 0 || crafts > maximumCrafts) {
             throw new IllegalStateException("Batch exceeds the current cycle execution step");
         }
@@ -61,6 +66,7 @@ public final class AelisBatchExecutionContext {
     /** Native provider hooks share an enclosing batch transaction, avoiding double advancement. */
     public static Dispatch beginProviderDispatch(AelisCycleRuntimeController runtime,
             AEKey pattern, KeyCounter[] inputs) {
+        if (runtime == null && !PlannerIntegration.enabled()) return Dispatch.INACTIVE;
         if (matches(runtime, pattern, inputs)) return new Dispatch(DISPATCH.get());
         long crafts = AelisCycleDispatch.dispatchedProviderPush(runtime, pattern, inputs);
         return begin(runtime, pattern, inputs, crafts == 0 ? 1 : crafts);
@@ -90,7 +96,7 @@ public final class AelisBatchExecutionContext {
                 return new Dispatch(runtime, pattern, inputs, crafts);
             }
         }
-        return new Dispatch();
+        return Dispatch.INACTIVE;
     }
 
     /** API committers call this as soon as their delivery reports durable ownership. */
@@ -100,21 +106,21 @@ public final class AelisBatchExecutionContext {
     }
 
     public static final class Dispatch implements AutoCloseable {
+        private static final Dispatch INACTIVE = new Dispatch(null);
         private final AelisCycleRuntimeController runtime;
         private final AEKey pattern;
         private final KeyCounter[] inputs;
-        private final AelisCycleRuntimeController.State before;
+        private final int previousStep;
+        private final BigInteger previousRemaining;
+        private final long crafts;
         private final Dispatch previous;
         private final Dispatch owner;
         private boolean accepted;
         private boolean closed;
 
-        private Dispatch() {
-            this(null);
-        }
-
         private Dispatch(Dispatch owner) {
-            runtime = null; pattern = null; inputs = null; before = null; previous = null;
+            runtime = null; pattern = null; inputs = null; previous = null;
+            previousStep = 0; previousRemaining = null; crafts = 0;
             this.owner = owner;
         }
 
@@ -123,24 +129,25 @@ public final class AelisBatchExecutionContext {
             this.pattern = pattern;
             this.inputs = inputs;
             owner = null;
-            before = runtime.snapshot();
+            previousStep = runtime.stepIndex();
+            previousRemaining = runtime.exactRemainingCrafts();
+            this.crafts = crafts;
             previous = DISPATCH.get();
             runtime.patternDispatched(pattern, crafts);
             DISPATCH.set(this);
         }
 
         public void accepted() {
-            accepted = true;
+            if (runtime != null) accepted = true;
             if (owner != null) owner.accepted();
         }
 
         @Override
         public void close() {
-            if (closed) return;
+            if (runtime == null || closed) return;
             closed = true;
-            if (runtime == null) return;
             try {
-                if (!accepted) runtime.restore(before);
+                if (!accepted) runtime.rejectDispatch(previousStep, previousRemaining, crafts);
             } finally {
                 if (previous == null) DISPATCH.remove();
                 else DISPATCH.set(previous);

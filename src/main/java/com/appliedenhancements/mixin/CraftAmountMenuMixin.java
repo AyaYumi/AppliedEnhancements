@@ -15,7 +15,6 @@ import com.appliedenhancements.Config;
 import com.appliedenhancements.ae2.LongCraftingAmountMenuBridge;
 import com.appliedenhancements.ae2.LongCraftingConfirmMenuBridge;
 import com.appliedenhancements.runtime.DataEnergisticsMenuCompat;
-import com.appliedenhancements.runtime.NativeCraftingMenuCompat;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import org.spongepowered.asm.mixin.Final;
@@ -35,9 +34,9 @@ public abstract class CraftAmountMenuMixin implements LongCraftingAmountMenuBrid
 
     @Override public void appliedenhancements$confirmExact(java.math.BigInteger amount, boolean missing, boolean autoStart) {
         var menu = (CraftAmountMenu) (Object) this;
-        if (menu.isClientSide() || whatToCraft == null || amount.signum() <= 0) return;
+        if (!menu.stillValid(menu.getPlayer()) || menu.isClientSide() || whatToCraft == null || amount.signum() <= 0) return;
         if (amount.bitLength() <= 63) { appliedenhancements$confirmLong(amount.longValueExact(), missing, autoStart); return; }
-        if (!Config.MAX_CRAFTING_ORDER_AMOUNT.get().supportsBigInteger()) return;
+        if (!com.appliedenhancements.ae2.GridPlanningMenu.enabled(menu) || !Config.MAX_CRAFTING_ORDER_AMOUNT.get().supportsBigInteger()) return;
         new com.appliedenhancements.api.AelisExactRequest(amount);
         if (!(menu.getPlayer() instanceof ServerPlayer player) || menu.getLocator() == null
                 || !(menu.getTarget() instanceof IActionHost target) || target.getActionableNode() == null) return;
@@ -78,13 +77,13 @@ public abstract class CraftAmountMenuMixin implements LongCraftingAmountMenuBrid
     @Override
     public void appliedenhancements$confirmLong(long amount, boolean craftMissingAmount, boolean autoStart) {
         var menu = (CraftAmountMenu) (Object) this;
-        if (menu.isClientSide() || this.whatToCraft == null || amount <= 0) {
+        if (!menu.stillValid(menu.getPlayer()) || menu.isClientSide() || this.whatToCraft == null || amount <= 0) {
             return;
         }
 
-        if (!Config.MAX_CRAFTING_ORDER_AMOUNT.get().isEnabled()) {
-            if (amount <= NativeCraftingMenuCompat.maximumNativeAmount(menu)) {
-                NativeCraftingMenuCompat.confirm(menu, amount, craftMissingAmount, autoStart);
+        if (!com.appliedenhancements.ae2.GridPlanningMenu.enabled(menu) || !Config.MAX_CRAFTING_ORDER_AMOUNT.get().isEnabled()) {
+            if (amount <= Integer.MAX_VALUE) {
+                menu.confirm((int) amount, craftMissingAmount, autoStart);
             } else {
                 menu.getPlayer().sendSystemMessage(Component.translatable(
                         "message.appliedenhancements.long_range_disabled"));
@@ -161,7 +160,7 @@ public abstract class CraftAmountMenuMixin implements LongCraftingAmountMenuBrid
         if (amount <= Integer.MAX_VALUE
                 && player.containerMenu instanceof CraftConfirmMenu confirmMenu) {
             confirmMenu.setAutoStart(autoStart);
-            if (NativeCraftingMenuCompat.plan(confirmMenu,
+            if (confirmMenu.planJob(
                     what,
                     (int) amount,
                     CalculationStrategy.REPORT_MISSING_ITEMS)) {

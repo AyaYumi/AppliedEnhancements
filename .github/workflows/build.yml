@@ -5,14 +5,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: ae2
-            args: ''
-          - name: uelm
-            args: '-Pae2_uelm_version=15.5.4-uelm'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -24,16 +16,14 @@ jobs:
         run: python .github/scripts/check_repository.py
 
       - name: Compile and package
-        run: bash gradlew ${{ matrix.args }} assemble apiJavadoc --console=plain
-      - name: Upload universal mod JAR
-        if: matrix.name == 'ae2'
+        run: bash gradlew assemble apiJavadoc --console=plain
+      - name: Upload mod JAR
         uses: actions/upload-artifact@v4
         with:
           name: appliedenhancements-forge
           path: build/libs/*.jar
           if-no-files-found: error
       - name: Upload API documentation
-        if: matrix.name == 'ae2'
         uses: actions/upload-artifact@v4
         with:
           name: appliedenhancements-api

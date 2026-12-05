@@ -1,0 +1,6 @@
+{
+  "variants": {
+    "primed=false": { "model": "appliedenhancements:block/giant_tnt" },
+    "primed=true": { "model": "appliedenhancements:block/giant_tnt_primed" }
+  }
+}

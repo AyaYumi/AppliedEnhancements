@@ -19,12 +19,11 @@ public final class AelisCycleDispatch {
 
     public static ICraftingInventory inventory(AelisCycleRuntimeController runtime,
             AEKey patternDefinition, ICraftingInventory source) {
-        if (runtime == null) {
-            return source;
-        }
+        if (runtime == null) return source;
         if (!runtime.canDispatch(patternDefinition, Set.of())) {
             return null;
         }
+        if (source instanceof NativeCycleInputBudget.Allocation) return source;
         if (source instanceof GuardedInventory guarded
                 && guarded.runtime == runtime && guarded.patternDefinition.equals(patternDefinition)
                 && guarded.initialState.equals(runtime.snapshot())) {
@@ -71,9 +70,10 @@ public final class AelisCycleDispatch {
                 maximum = runtime.maximumConsumableAmount(key, available);
             } else {
                 Long perCraft = current.inputsPerCraft().get(key);
-                maximum = perCraft == null ? available : Math.min(available, Math.max(0,
-                        SaturatingLongMath.multiply(perCraft, runtime.remainingCrafts())
-                                - extracted.getOrDefault(key, 0L)));
+                maximum = perCraft == null ? runtime.maximumConsumableAmount(key, available)
+                        : Math.min(available, Math.max(0,
+                                SaturatingLongMath.multiply(perCraft, runtime.remainingCrafts())
+                                        - extracted.getOrDefault(key, 0L)));
             }
             long result = source.extract(key, Math.min(amount, maximum), mode);
             if (mode == Actionable.MODULATE && result > 0) {

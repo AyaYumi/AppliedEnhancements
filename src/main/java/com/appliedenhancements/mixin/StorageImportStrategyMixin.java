@@ -30,7 +30,7 @@ public abstract class StorageImportStrategyMixin {
             HandlerStrategy<?, ?> strategy,
             Object handler,
             Operation<ExternalStorageFacade> original) {
-        if (!Config.ENABLE_IO_BUS_OPTIMIZATION.get()) {
+        if (!Config.useIoBusOptimization()) {
             appliedenhancements$cachedHandler = null;
             appliedenhancements$cachedFacade = null;
             return original.call(strategy, handler);
@@ -52,7 +52,7 @@ public abstract class StorageImportStrategyMixin {
             Actionable mode,
             IActionSource source,
             Operation<Long> original) {
-        if (Config.ENABLE_IO_BUS_OPTIMIZATION.get() && amount <= 0) {
+        if (Config.useIoBusOptimization() && amount <= 0) {
             return 0;
         }
         return original.call(storage, what, amount, mode, source);

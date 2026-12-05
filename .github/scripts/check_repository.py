@@ -6,8 +6,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 properties = dict(re.findall(r"^([a-z_]+)=(.*)$", (ROOT / "gradle.properties").read_text(encoding="utf-8"), re.M))
-allowed_docs = {"API_INTEGRATION.md", "API_INTEGRATION_ZH.md",
-                "BATCH_EXECUTION_API.md", "EXACT_CRAFTING_API.md"}
+allowed_docs = {"API_INTEGRATION.md", "API_INTEGRATION_ZH.md"}
 allowed_markdown = {"README.md", "README_ZH.md", "CONFIGURATION.md"} | {
     f"docs/{name}" for name in allowed_docs
 }

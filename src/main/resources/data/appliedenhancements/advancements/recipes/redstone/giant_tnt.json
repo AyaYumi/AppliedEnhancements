@@ -1,0 +1,15 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "has_tiny_tnt": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": { "items": [{ "items": ["ae2:tiny_tnt"] }] }
+    },
+    "has_the_recipe": {
+      "trigger": "minecraft:recipe_unlocked",
+      "conditions": { "recipe": "appliedenhancements:giant_tnt" }
+    }
+  },
+  "requirements": [["has_tiny_tnt", "has_the_recipe"]],
+  "rewards": { "recipes": ["appliedenhancements:giant_tnt"] }
+}

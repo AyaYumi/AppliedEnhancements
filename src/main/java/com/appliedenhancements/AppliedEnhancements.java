@@ -1,17 +1,36 @@
 package com.appliedenhancements;
 
+import java.util.UUID;
+
+import appeng.api.networking.security.IActionSource;
+import appeng.me.helpers.IGridConnectedBlockEntity;
 import org.slf4j.Logger;
 
+import com.appliedenhancements.api.AelisPlannerControlApi;
 import com.appliedenhancements.config.ConfigFileMigration;
+import com.appliedenhancements.config.PlannerIntegration;
+import com.appliedenhancements.devices.EnhancedDevices;
+import com.appliedenhancements.tnt.GiantTnt;
 import com.appliedenhancements.network.NetworkHandler;
 import com.appliedenhancements.network.ServerConfigSyncEvents;
+import com.appliedenhancements.runtime.AelisOrderStore;
+import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.logging.LogUtils;
 
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.arguments.UuidArgument;
+import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.loading.FMLPaths;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.RegisterCommandsEvent;
 
 /**
  * Applied Enhancements - Universal AE2 system enhancements
@@ -31,12 +50,85 @@ public class AppliedEnhancements {
 
     public AppliedEnhancements() {
         IEventBus modEventBus = net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext.get().getModEventBus();
+        GiantTnt.register(modEventBus);
+        EnhancedDevices.register(modEventBus);
+
         modEventBus.addListener(this::commonSetup);
         NetworkHandler.register();
-        ServerConfigSyncEvents.register(modEventBus);
+        modEventBus.addListener(this::onConfigLoaded);
+        modEventBus.addListener(this::onConfigReloaded);
+        ServerConfigSyncEvents.register();
+        MinecraftForge.EVENT_BUS.addListener(AppliedEnhancements::registerCommands);
 
         ConfigFileMigration.migrate(FMLPaths.CONFIGDIR.get());
-        net.minecraftforge.fml.ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, Config.SPEC, "appliedenhancements-common.toml");
+        net.minecraftforge.fml.ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, Config.SPEC, ConfigFileMigration.COMMON_FILE);
+    }
+
+    private void onConfigLoaded(net.minecraftforge.fml.event.config.ModConfigEvent.Loading event) {
+        if (MODID.equals(event.getConfig().getModId())) {
+            PlannerIntegration.applyConfig(Config.ENABLE_AUTOMATIC_AELIS_PLANNER.get(), false);
+        }
+    }
+
+    private void onConfigReloaded(net.minecraftforge.fml.event.config.ModConfigEvent.Reloading event) {
+        if (MODID.equals(event.getConfig().getModId())) {
+            PlannerIntegration.applyConfig(Config.ENABLE_AUTOMATIC_AELIS_PLANNER.get(), true);
+            ServerConfigSyncEvents.syncCurrentSettings();
+        }
+    }
+
+    private static void registerCommands(RegisterCommandsEvent event) {
+        var recover = Commands.literal("recover")
+                .then(Commands.argument("ticket", UuidArgument.uuid())
+                        .suggests((context, builder) -> SharedSuggestionProvider.suggest(
+                                AelisOrderStore.get(context.getSource().getLevel()).recoverableTickets(), builder))
+                        .then(Commands.argument("target", BlockPosArgument.blockPos())
+                                .executes(context -> refundOrder(context.getSource(),
+                                        UuidArgument.getUuid(context, "ticket"),
+                                        BlockPosArgument.getLoadedBlockPos(context, "target")))));
+        event.getDispatcher().register(Commands.literal("aelis")
+                .requires(source -> source.hasPermission(2))
+                .executes(context -> reportPlannerState(context.getSource(), false))
+                .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(context -> {
+                    AelisPlannerControlApi.setEnabled(BoolArgumentType.getBool(context, "enabled"));
+                    reportPlannerState(context.getSource(), true);
+                    return 1;
+                }))
+                .then(recover));
+    }
+
+    private static int refundOrder(CommandSourceStack source, UUID ticket, BlockPos target) {
+        var level = source.getLevel();
+        var block = level.getBlockEntity(target);
+        var node = block instanceof IGridConnectedBlockEntity host ? host.getMainNode().getNode() : null;
+        if (node == null || !node.isActive()) {
+            source.sendFailure(Component.translatable("appliedenhancements.command.aelis.recover.invalid_target"));
+            return 0;
+        }
+        var destination = node.getGrid().getStorageService().getInventory();
+        var player = source.getPlayer();
+        var action = player == null ? IActionSource.empty() : IActionSource.ofPlayer(player);
+        return switch (AelisOrderStore.get(level).refund(ticket, destination, action)) {
+            case NOT_FOUND -> {
+                source.sendFailure(Component.translatable("appliedenhancements.command.aelis.recover.not_found", ticket.toString()));
+                yield 0;
+            }
+            case COMPLETE -> {
+                source.sendSuccess(() -> Component.translatable("appliedenhancements.command.aelis.recover.complete", ticket.toString()), true);
+                yield 1;
+            }
+            case REMAINDER -> {
+                source.sendSuccess(() -> Component.translatable("appliedenhancements.command.aelis.recover.remainder", ticket.toString()), true);
+                yield 1;
+            }
+        };
+    }
+
+    private static int reportPlannerState(CommandSourceStack source, boolean broadcast) {
+        boolean enabled = AelisPlannerControlApi.isEnabled();
+        source.sendSuccess(() -> Component.translatable(enabled ? "appliedenhancements.command.aelis.enabled"
+                : "appliedenhancements.command.aelis.disabled"), broadcast);
+        return enabled ? 1 : 0;
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {

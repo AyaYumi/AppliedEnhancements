@@ -1,0 +1,32 @@
+{
+  "includes": ["../interface.json"],
+  "generatedBackground": { "width": 176, "height": 238 },
+  "slots": {
+    "CONFIG": { "left": 8, "top": 46, "grid": "BREAK_AFTER_9COLS" },
+    "STORAGE": { "left": 8, "top": 64, "grid": "BREAK_AFTER_9COLS" }
+  },
+  "text": {
+    "dialog_title": { "text": { "translate": "block.appliedenhancements.enhanced_interface" }, "position": { "left": 8, "top": 6 } },
+    "interface_config": { "text": { "translate": "gui.ae2.Config" }, "position": { "left": 8, "top": 18 } }
+  },
+  "widgets": {
+    "amtButton1": { "left": 8, "top": 29, "width": 16, "height": 16 },
+    "amtButton2": { "left": 26, "top": 29, "width": 16, "height": 16 },
+    "amtButton3": { "left": 44, "top": 29, "width": 16, "height": 16 },
+    "amtButton4": { "left": 62, "top": 29, "width": 16, "height": 16 },
+    "amtButton5": { "left": 80, "top": 29, "width": 16, "height": 16 },
+    "amtButton6": { "left": 98, "top": 29, "width": 16, "height": 16 },
+    "amtButton7": { "left": 116, "top": 29, "width": 16, "height": 16 },
+    "amtButton8": { "left": 134, "top": 29, "width": 16, "height": 16 },
+    "amtButton9": { "left": 152, "top": 29, "width": 16, "height": 16 },
+    "amtButton10": { "left": 8, "top": 83, "width": 16, "height": 16 },
+    "amtButton11": { "left": 26, "top": 83, "width": 16, "height": 16 },
+    "amtButton12": { "left": 44, "top": 83, "width": 16, "height": 16 },
+    "amtButton13": { "left": 62, "top": 83, "width": 16, "height": 16 },
+    "amtButton14": { "left": 80, "top": 83, "width": 16, "height": 16 },
+    "amtButton15": { "left": 98, "top": 83, "width": 16, "height": 16 },
+    "amtButton16": { "left": 116, "top": 83, "width": 16, "height": 16 },
+    "amtButton17": { "left": 134, "top": 83, "width": 16, "height": 16 },
+    "amtButton18": { "left": 152, "top": 83, "width": 16, "height": 16 }
+  }
+}

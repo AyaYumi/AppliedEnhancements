@@ -1,10 +1,21 @@
 package com.github.appliedenhancements.integration.ae2;
 
+import appeng.api.stacks.AEKey;
+import com.appliedenhancements.runtime.AelisPlanningLog;
+import java.math.BigInteger;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class CraftingCalculationProgressHandle {
-    private final long generation;
+    private volatile long generation;
+
+    private volatile Future<?> future;
+    private AEKey target;
+    private BigInteger amount;
+    private boolean logged;
+
     private final long startedAtNanos = System.nanoTime();
     private final AtomicBoolean terminal = new AtomicBoolean();
     private final AtomicLong processedSteps = new AtomicLong();
@@ -18,6 +29,47 @@ public final class CraftingCalculationProgressHandle {
     private volatile long finishedElapsedNanos = -1;
     private volatile int attempt;
     private volatile boolean simulation;
+
+    public synchronized void received(long generation) {
+        if (generation <= 0) throw new IllegalArgumentException("generation must be positive");
+        this.generation = generation;
+    }
+
+    public void bind(Future<?> future) {
+        this.future = future;
+    }
+
+    public boolean owns(Future<?> future) {
+        return future != null && this.future == future;
+    }
+
+    public void cancelFuture() {
+        var task = future;
+        if (task != null && !task.isDone()) task.cancel(true);
+    }
+
+    public synchronized void requested(AEKey target, BigInteger amount) {
+        this.target = target;
+        this.amount = amount;
+    }
+
+    public synchronized void beginCompatibility() {
+        if (terminal.get()) return;
+        path = AelisCalculationPath.AE2_FALLBACK;
+        totalUnits = -1;
+        phase = CraftingCalculationProgressPhase.AE2_CALCULATING;
+    }
+
+    public synchronized void deliveryFailed(Throwable failure) {
+        if (logged || phase == CraftingCalculationProgressPhase.CANCELLED) return;
+        logged = true;
+        terminal.set(true);
+        finishedElapsedNanos = elapsedNanos();
+        phase = CraftingCalculationProgressPhase.FAILED;
+        Throwable cause = failure instanceof ExecutionException && failure.getCause() != null
+                ? failure.getCause() : failure;
+        AelisPlanningLog.error("Crafting calculation failed for {} x{} using {}", target, amount, path, cause);
+    }
 
     public CraftingCalculationProgressHandle(long generation) {
         if (generation <= 0) {

@@ -34,6 +34,11 @@ public final class Config {
     // Storage
     public static final ForgeConfigSpec.BooleanValue ENABLE_INFINITE_STORAGE_LIMIT_BYPASS;
 
+    // Standalone enhanced ME devices (independent of AELIS).
+    public static final ForgeConfigSpec.LongValue ENHANCED_INTERFACE_SLOT_LIMIT;
+    public static final ForgeConfigSpec.LongValue ENHANCED_IMPORT_BUS_TRANSFER_LIMIT;
+    public static final ForgeConfigSpec.LongValue ENHANCED_EXPORT_BUS_TRANSFER_LIMIT;
+
     static {
         var builder = new ForgeConfigSpec.Builder();
 
@@ -84,12 +89,12 @@ public final class Config {
 
         ENABLE_AUTOMATIC_AELIS_PLANNER = builder
                 .comment(
-                        "Enable automatic AELIS integration in AE2's native planner.",
-                        "Third-party API calls are not affected by this setting.",
-                        "Manual crafting-plan inventory reservations are active only while this is enabled.",
-                        "在 AE2 原生规划流程中自动启用 AELIS。",
-                        "第三方 API 调用不受此设置影响。",
-                        "手动合成计划库存预留仅在此项启用时生效。",
+                        "Enable AELIS planning and execution integration. Can be changed at runtime in the config screen.",
+                        "Mod integrations can override it with AelisPlannerControlApi.setEnabled during startup.",
+                        "In multiplayer, the server setting is authoritative and is synchronized to connected clients.",
+                        "启用 AELIS 规划和执行兼容层，可在游戏内配置界面即时切换。",
+                        "其他模组可在启动期间调用 AelisPlannerControlApi.setEnabled 调整开关。",
+                        "多人游戏以服务器设置为准，并同步给已连接的客户端。",
                         "Default / 默认值: false")
                 .translation("appliedenhancements.config.enable_automatic_aelis_planner")
                 .define("enable_automatic_planner", false);
@@ -142,9 +147,7 @@ public final class Config {
         AELIS_DIAGNOSTICS = builder
                 .comment(
                         "Enable diagnostics in integrations that read this compatibility setting.",
-                        "Applied Enhancements no longer emits temporary planning traces.",
                         "为读取此兼容配置的联动模组启用诊断日志。",
-                        "Applied Enhancements 已移除临时规划日志。",
                         "Default / 默认值: false")
                 .translation("appliedenhancements.config.aelis_diagnostics")
                 .define("enable_diagnostics", false);
@@ -299,9 +302,45 @@ public final class Config {
         builder.pop();
         builder.pop();
 
+        builder.comment("Standalone enhanced ME devices", "独立增强 ME 设备")
+                .translation("appliedenhancements.config.section.enhanced_me").push("enhanced_me");
+        ENHANCED_INTERFACE_SLOT_LIMIT = builder
+                .comment(
+                        "Capacity of each enhanced ME interface slot in native units.",
+                        "增强 ME 接口每个槽位的容量，使用原生单位。",
+                        "Range / 取值范围: 1 ~ 9223372036854775807",
+                        "Default / 默认值: 9223372036854775807")
+                .translation("appliedenhancements.config.enhanced_interface_slot_limit")
+                .defineInRange("interface_slot_limit", Long.MAX_VALUE, 1L, Long.MAX_VALUE);
+        ENHANCED_IMPORT_BUS_TRANSFER_LIMIT = builder
+                .comment(
+                        "Total units an enhanced import bus can move in one operation.",
+                        "增强输入总线单次操作最多搬运的总量。",
+                        "Range / 取值范围: 1 ~ 9223372036854775807",
+                        "Default / 默认值: 9223372036854775807")
+                .translation("appliedenhancements.config.enhanced_import_bus_transfer_limit")
+                .defineInRange("import_bus_transfer_limit", Long.MAX_VALUE, 1L, Long.MAX_VALUE);
+        ENHANCED_EXPORT_BUS_TRANSFER_LIMIT = builder
+                .comment(
+                        "Total units an enhanced export bus can move in one operation.",
+                        "增强输出总线单次操作最多搬运的总量。",
+                        "Range / 取值范围: 1 ~ 9223372036854775807",
+                        "Default / 默认值: 9223372036854775807")
+                .translation("appliedenhancements.config.enhanced_export_bus_transfer_limit")
+                .defineInRange("export_bus_transfer_limit", Long.MAX_VALUE, 1L, Long.MAX_VALUE);
+        builder.pop();
+
         SPEC = builder.build();
     }
 
     private Config() {
+    }
+
+    public static boolean useIoBusOptimization() {
+        return com.appliedenhancements.config.PlannerIntegration.enabled() && ENABLE_IO_BUS_OPTIMIZATION.get();
+    }
+
+    public static boolean useStorageBusSlotIndex() {
+        return com.appliedenhancements.config.PlannerIntegration.enabled() && ENABLE_STORAGE_BUS_SLOT_INDEX.get();
     }
 }

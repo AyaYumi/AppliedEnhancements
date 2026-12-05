@@ -3,6 +3,7 @@ package com.appliedenhancements.mixin;
 import appeng.client.gui.NumberEntryType;
 import appeng.client.gui.widgets.ConfirmableTextField;
 import appeng.client.gui.widgets.NumberEntryWidget;
+import com.appliedenhancements.CraftingOrderMode;
 import com.appliedenhancements.ae2.LongNumberEntryWidgetBridge;
 import com.appliedenhancements.ae2.ExactLongValueParser;
 import java.text.DecimalFormat;
@@ -16,31 +17,42 @@ import org.spongepowered.asm.mixin.Shadow;
  */
 @Mixin(value = NumberEntryWidget.class, remap = false)
 public abstract class NumberEntryWidgetAccessor implements LongNumberEntryWidgetBridge {
-    @org.spongepowered.asm.mixin.Unique private boolean appliedenhancements$exactInput;
+    @org.spongepowered.asm.mixin.Unique private CraftingOrderMode appliedenhancements$inputMode = CraftingOrderMode.DISABLED;
+    @org.spongepowered.asm.mixin.Unique private long appliedenhancements$previousMax;
+    @org.spongepowered.asm.mixin.Unique private int appliedenhancements$previousTextLimit;
     @Shadow @Final private int normalTextColor;
     @Shadow @Final private int errorTextColor;
     @Shadow private appeng.client.gui.widgets.ValidationIcon validationIcon;
 
-    @Override public void appliedenhancements$enableExactInput() { appliedenhancements$exactInput = true; textField.setMaxLength(1_048_576); }
+    @Override public void appliedenhancements$setInputMode(CraftingOrderMode mode) {
+        if (mode == appliedenhancements$inputMode) return;
+        if (!appliedenhancements$inputMode.isEnabled()) {
+            appliedenhancements$previousMax = maxValue;
+            appliedenhancements$previousTextLimit = ((EditBoxAccessor) textField).appliedenhancements$getMaxLength();
+        }
+        appliedenhancements$inputMode = mode;
+        textField.setMaxLength(mode.isEnabled() ? 1_048_576 : appliedenhancements$previousTextLimit);
+        ((NumberEntryWidget) (Object) this).setMaxValue(mode.isEnabled() ? Long.MAX_VALUE : appliedenhancements$previousMax);
+    }
     @Override public void appliedenhancements$setExactValue(java.math.BigInteger value) {
         textField.setValue(new java.math.BigDecimal(value).divide(java.math.BigDecimal.valueOf(type.amountPerUnit())).toPlainString());
     }
     @Override public java.util.Optional<java.math.BigInteger> appliedenhancements$getExactValue() {
         return com.appliedenhancements.ae2.ExactAmountParser.parse(textField.getValue(), decimalFormat, type.amountPerUnit())
                 .filter(value -> value.compareTo(java.math.BigInteger.valueOf(minValue)) >= 0)
-                .filter(value -> maxValue == Long.MAX_VALUE && com.appliedenhancements.network.ServerConfigSyncState.isBigIntegerEnabled()
+                .filter(value -> maxValue == Long.MAX_VALUE && appliedenhancements$inputMode.supportsBigInteger()
                         || value.compareTo(java.math.BigInteger.valueOf(maxValue)) <= 0);
     }
     @org.spongepowered.asm.mixin.injection.Inject(method = "getLongValue", at = @org.spongepowered.asm.mixin.injection.At("HEAD"), cancellable = true)
     private void appliedenhancements$projectValidExact(org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<OptionalLong> ci) {
-        if (!appliedenhancements$exactInput) return;
+        if (!appliedenhancements$inputMode.isEnabled()) return;
         var value = appliedenhancements$getExactValue();
         ci.setReturnValue(value.isPresent() ? OptionalLong.of(value.get().min(java.math.BigInteger.valueOf(Long.MAX_VALUE)).longValueExact()) : OptionalLong.empty());
     }
 
     @org.spongepowered.asm.mixin.injection.Inject(method = "addQty", at = @org.spongepowered.asm.mixin.injection.At("HEAD"), cancellable = true)
     private void appliedenhancements$addExact(long delta, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
-        if (!appliedenhancements$exactInput) return;
+        if (!appliedenhancements$inputMode.isEnabled()) return;
         var current = appliedenhancements$getExactValue().orElse(java.math.BigInteger.ZERO);
         var unit = java.math.BigInteger.valueOf(type.amountPerUnit());
         var value = current.add(java.math.BigInteger.valueOf(delta).multiply(unit));
@@ -54,14 +66,14 @@ public abstract class NumberEntryWidgetAccessor implements LongNumberEntryWidget
         }
 
         value = value.max(java.math.BigInteger.valueOf(minValue));
-        if (maxValue != Long.MAX_VALUE || !com.appliedenhancements.network.ServerConfigSyncState.isBigIntegerEnabled())
+        if (maxValue != Long.MAX_VALUE || !appliedenhancements$inputMode.supportsBigInteger())
             value = value.min(java.math.BigInteger.valueOf(maxValue));
         appliedenhancements$setExactValue(value);
         ci.cancel();
     }
     @org.spongepowered.asm.mixin.injection.Inject(method = "validate", at = @org.spongepowered.asm.mixin.injection.At("HEAD"), cancellable = true)
     private void appliedenhancements$validateExact(org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
-        if (!appliedenhancements$exactInput) return;
+        if (!appliedenhancements$inputMode.isEnabled()) return;
         boolean valid = appliedenhancements$getExactValue().isPresent();
         java.util.List<net.minecraft.network.chat.Component> tooltip = valid ? java.util.List.of()
                 : java.util.List.of(net.minecraft.network.chat.Component.translatable("gui.appliedenhancements.invalid_exact_amount"));

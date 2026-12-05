@@ -53,7 +53,6 @@ mixin {
 jarJar.enable()
 
 tasks.named('jarJar', Jar).configure {
-    // One runtime artifact supports both upstream AE2 and UELM.
     archiveClassifier = ''
     includeEmptyDirs = false
     preserveFileTimestamps = false
@@ -68,11 +67,6 @@ sourceSets.main.resources {
 }
 
 repositories {
-    maven {
-        name = 'AE2UELM'
-        url = 'https://repo.expandium.net/releases'
-        content { includeGroup 'appeng' }
-    }
     maven {
         name = 'MinecraftForgeReleases'
         url = 'https://maven.minecraftforge.net/releases/'
@@ -114,14 +108,7 @@ configurations {
 dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
 
-    // Select the AE2 compile dependency; both implementations use the same release JAR.
-    if (project.hasProperty('ae2_uelm_version')) {
-        api fg.deobf("appeng:appliedenergistics2-forge:${project.property('ae2_uelm_version')}")
-    } else if (project.hasProperty('uelm')) {
-        api files(project.property('uelm'))
-    } else {
-        api fg.deobf("maven.modrinth:ae2:${ae2_version}")
-    }
+    api fg.deobf("maven.modrinth:ae2:${ae2_version}")
     // Modrinth's Maven POM omits AE2's required GuideME runtime dependency.
     runtimeOnly fg.deobf("maven.modrinth:guideme:${guideme_version}")
 

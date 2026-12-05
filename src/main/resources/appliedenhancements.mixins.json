@@ -5,6 +5,7 @@
   "package": "com.appliedenhancements.mixin",
   "compatibilityLevel": "JAVA_17",
   "mixins": [
+    "DeviceMenuRegistrationMixin",
     "CraftingStatusEntryExactMixin",
     "CraftingStatusExactMixin",
     "Ae2CraftingTreeHelperMixin",
@@ -47,7 +48,19 @@
     "StackImportFacadeMixin",
     "StorageImportStrategyMixin",
     "StorageCellsMixin",
-    "AelisChildSimulationStateAccessor"
+    "AelisChildSimulationStateAccessor",
+    "EnhancedDeviceTickTrackerMixin",
+    "AelisGridOrdersMixin",
+    "AelisManagedCpuClusterMixin",
+    "Ae2CraftingTreeRecipeMixin",
+    "AdvancedAeTickDispatchMixin",
+    "EcoExternalCpuFastPathMixin",
+    "EcoExternalCpuDispatchMixin",
+    "GridPlanningMenuMixin",
+    "CraftingCpuTickDispatchMixin",
+    "CraftingProviderStateAccessor",
+    "Ae2UtilityFuzzyLookupMixin",
+    "PlanningStorageServiceMixin"
   ],
   "client": [
     "CraftingCPUScreenExactMixin",
@@ -62,6 +75,7 @@
     "AbstractContainerScreenQuickMoveMixin",
     "CraftAmountScreenMixin",
     "NumberEntryWidgetAccessor",
+    "EditBoxAccessor",
     "CPUSelectionListMixin",
     "ConfiguredForgeConfigMixin",
     "ConfiguredEnumEntryMixin",
@@ -77,9 +91,12 @@
     "PatternAccessTermScreenDuplicateMixin",
     "ScreenWidgetAccessor",
     "WirelessExtendedPatternAccessDuplicateMixin",
-    "CPUSelectionListFinalAmountsMixin"
+    "CPUSelectionListFinalAmountsMixin",
+    "ExtendedAePlusInterfaceScaleButtonsMixin",
+    "SlotPositionAccessor"
   ],
   "injectors": {
     "defaultRequire": 1
-  }
+  },
+  "plugin": "com.appliedenhancements.config.PlannerMixinPlugin"
 }

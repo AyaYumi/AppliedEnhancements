@@ -5,6 +5,7 @@ import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.crafting.inv.CraftingSimulationState;
 import com.appliedenhancements.storage.InfinitePlanningInventory;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.storage.InfiniteStorageSupport;
 import com.github.appliedenhancements.crafting.aelis.AelisBigIntegerMath;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
@@ -50,7 +51,7 @@ public abstract class InfiniteCraftingSimulationMixin implements InfinitePlannin
     @Inject(method = "extract", at = @At("HEAD"), cancellable = true)
     private void appliedenhancements$extractInfinite(AEKey key, long amount, Actionable mode,
             CallbackInfoReturnable<Long> callback) {
-        if (amount > 0 && InfiniteStorageSupport.isInfinite((CraftingSimulationState) (Object) this, key)) {
+        if (amount > 0 && PlannerIntegration.planningEnabled() && InfiniteStorageSupport.isInfinite((CraftingSimulationState) (Object) this, key)) {
             if (mode == Actionable.MODULATE) appliedenhancements$useInfinite(key, BigInteger.valueOf(amount));
             callback.setReturnValue(amount);
         }
@@ -59,17 +60,21 @@ public abstract class InfiniteCraftingSimulationMixin implements InfinitePlannin
     @Inject(method = "insert", at = @At("HEAD"), cancellable = true)
     private void appliedenhancements$ignoreInfiniteReturns(AEKey key, long amount, Actionable mode,
             CallbackInfo callback) {
-        if (InfiniteStorageSupport.isInfinite((CraftingSimulationState) (Object) this, key)) callback.cancel();
+        if (PlannerIntegration.planningEnabled() && InfiniteStorageSupport.isInfinite((CraftingSimulationState) (Object) this, key)) callback.cancel();
     }
 
     @Inject(method = "ignore", at = @At("RETURN"))
     private void appliedenhancements$ignoreInfiniteTarget(AEKey key, CallbackInfo callback) {
-        appliedenhancements$ignoredInfinite.add(key);
+        if (PlannerIntegration.planningEnabled()) appliedenhancements$ignoredInfinite.add(key);
     }
 
     @WrapMethod(method = "applyDiff")
     private void appliedenhancements$mergeInfiniteRequirements(CraftingSimulationState parent,
             Operation<Void> original) {
+        if (appliedenhancements$infiniteUsed.isEmpty()) {
+            original.call(parent);
+            return;
+        }
         // Infinite stock has no finite cache delta. Transfer its exact consumption separately,
         // so AE2's long addition never overflows and abandoned child branches remain isolated.
         Map<AEKey, Long> saved = new HashMap<>();

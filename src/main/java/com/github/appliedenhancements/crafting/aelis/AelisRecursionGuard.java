@@ -1,14 +1,9 @@
 package com.github.appliedenhancements.crafting.aelis;
 
-/**
- * Per-thread depth guard for the contextual transactional executor.
- *
- * <p>The transactional method has a relatively large Java frame, so use a
- * deliberately conservative limit instead of relying on the VM to throw an
- * unrecoverable {@link StackOverflowError}.</p>
- */
+/** Bounds nested speculative solver calls and their isolated AE2 child inventories.
+ * Ordinary dependency depth is handled by the transaction work stack. */
 final class AelisRecursionGuard {
-    static final int MAX_TRANSACTIONAL_DEPTH = 256;
+    static final int MAX_TRANSACTIONAL_DEPTH = 16;
 
     private static final ThreadLocal<Integer> TRANSACTIONAL_DEPTH =
             ThreadLocal.withInitial(() -> 0);

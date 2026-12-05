@@ -7,8 +7,8 @@ import java.util.Objects;
 
 /** Bounded recipe dependencies for presentation, not an execution schedule or quantity ledger. */
 public record AelisPlanGraph(List<AEKey> keys, List<Edge> edges, int root, boolean complete) {
-    public static final int MAX_NODES = 512;
-    public static final int MAX_EDGES = 2048;
+    public static final int MAX_NODES = 16_384;
+    public static final int MAX_EDGES = 65_536;
     public static final AelisPlanGraph EMPTY = new AelisPlanGraph(List.of(), List.of(), -1, true);
 
     /** A consumer depends on an input; alternatives are possibilities, not proven consumed inputs. */

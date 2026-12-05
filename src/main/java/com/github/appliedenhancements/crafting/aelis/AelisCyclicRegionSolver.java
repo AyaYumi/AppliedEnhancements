@@ -11,6 +11,7 @@ final class AelisCyclicRegionSolver {
     record Plan<K, V>(Map<V, BigInteger> firings,
             Map<K, BigInteger> missingSeeds,
             Map<K, BigInteger> requiredAvailable,
+            Map<K, BigInteger> minimumSeeds,
             Map<K, BigInteger> externalDemands,
             Map<K, BigInteger> surplus,
             List<AelisCyclicDemandSolver.ScheduleStep<K, V>> executionSchedule,
@@ -19,6 +20,7 @@ final class AelisCyclicRegionSolver {
             firings = Map.copyOf(firings);
             missingSeeds = Map.copyOf(missingSeeds);
             requiredAvailable = Map.copyOf(requiredAvailable);
+            minimumSeeds = Map.copyOf(minimumSeeds);
             externalDemands = Map.copyOf(externalDemands);
             surplus = Map.copyOf(surplus);
             executionSchedule = List.copyOf(executionSchedule);
@@ -104,6 +106,7 @@ final class AelisCyclicRegionSolver {
         var missingSeeds = includeRegionKeys(rawPlan.missing(), region);
         var requiredAvailable = includeRegionKeys(
                 rawPlan.requiredAvailable(), region);
+        var minimumSeeds = includeRegionKeys(rawPlan.minimumSeeds(), region);
         var surplus = includeRegionKeys(rawPlan.surplus(), region);
         var externalDemands = new LinkedHashMap<K, BigInteger>();
         for (var entry : rawPlan.demands().entrySet()) {
@@ -115,7 +118,7 @@ final class AelisCyclicRegionSolver {
         }
         return new Result<>(
                 new Plan<>(rawPlan.firings(), missingSeeds,
-                        requiredAvailable, externalDemands,
+                        requiredAvailable, minimumSeeds, externalDemands,
                         surplus, rawPlan.executionSchedule(),
                         rawPlan.exploredStates()),
                 AelisCyclicDemandSolver.Failure.NONE,

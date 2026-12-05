@@ -1,0 +1,15 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "has_interface": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": { "items": [{ "items": ["ae2:interface"] }] }
+    },
+    "has_the_recipe": {
+      "trigger": "minecraft:recipe_unlocked",
+      "conditions": { "recipe": "appliedenhancements:enhanced_interface" }
+    }
+  },
+  "requirements": [["has_interface", "has_the_recipe"]],
+  "rewards": { "recipes": ["appliedenhancements:enhanced_interface"] }
+}

@@ -20,7 +20,7 @@ public abstract class StackImportFacadeMixin {
             StackImportStrategy strategy,
             StackTransferContext context,
             Operation<Boolean> original) {
-        if (Config.ENABLE_IO_BUS_OPTIMIZATION.get() && !context.hasOperationsLeft()) {
+        if (Config.useIoBusOptimization() && !context.hasOperationsLeft()) {
             return true;
         }
         return original.call(strategy, context);

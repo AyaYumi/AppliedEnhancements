@@ -30,7 +30,7 @@ public abstract class ItemHandlerStrategyMixin {
             ItemStack input,
             boolean simulate,
             Operation<ItemStack> original) {
-        if (!Config.ENABLE_IO_BUS_OPTIMIZATION.get() || handler == null || input.isEmpty()) {
+        if (!Config.useIoBusOptimization() || handler == null || input.isEmpty()) {
             return original.call(handler, input, simulate);
         }
 

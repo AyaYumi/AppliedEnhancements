@@ -3,6 +3,7 @@ package com.appliedenhancements.network;
 import appeng.api.stacks.AEKey;
 import com.appliedenhancements.ae2.AelisPlanGraphMenuBridge;
 import com.appliedenhancements.plan.AelisPlanGraph;
+import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
 import java.util.ArrayList;
 import java.util.Objects;
@@ -10,7 +11,9 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.entity.player.Player;
 
 public record AelisPlanGraphPayload(int containerId, int request, AelisPlanGraph graph) {
-    private static final int MAX_BYTES = 524_288;
+    public static final int MAX_DIRECT_BYTES = 524_288;
+    public static final int PART_BYTES = 262_144;
+    private static final int MAX_BYTES = 64 * 1024 * 1024;
     public static final PacketCodec<FriendlyByteBuf, AelisPlanGraphPayload> STREAM_CODEC =
             PacketCodec.of(AelisPlanGraphPayload::encode, AelisPlanGraphPayload::decode);
 
@@ -56,13 +59,101 @@ public record AelisPlanGraphPayload(int containerId, int request, AelisPlanGraph
             for (int i = 0; i < edgeCount; i++) edges.add(new AelisPlanGraph.Edge(
                     buffer.readVarInt(), buffer.readVarInt(), buffer.readBoolean()));
             return new AelisPlanGraphPayload(menu, request, new AelisPlanGraph(keys, edges, root, complete));
-        } catch (IllegalArgumentException | NullPointerException failure) {
+        } catch (IllegalArgumentException | NullPointerException | IndexOutOfBoundsException failure) {
             throw new DecoderException("Invalid plan graph", failure);
         }
     }
 
-    public static void handle(AelisPlanGraphPayload packet, Player receivingPlayer) {
-        var menu = receivingPlayer.containerMenu;
+    /** Preflight with the actual request header and a hard allocation limit before sending. */
+    public byte[] encodeForTransfer() {
+        var buffer = new FriendlyByteBuf(Unpooled.buffer(256, MAX_BYTES));
+        try {
+            STREAM_CODEC.encode(buffer, this);
+            var data = new byte[buffer.readableBytes()];
+            buffer.readBytes(data);
+            return data;
+        } finally {
+            buffer.release();
+        }
+    }
+
+    /** Slices the unchanged graph message, including keys larger than an individual part. */
+    public record Part(int containerId, int request, int totalBytes, int offset, byte[] data) {
+        public static final PacketCodec<FriendlyByteBuf, Part> STREAM_CODEC =
+                PacketCodec.of(Part::encode, Part::decode);
+
+        public Part {
+            Objects.requireNonNull(data, "data");
+            if (containerId < 0 || request <= 0 || totalBytes <= MAX_DIRECT_BYTES || totalBytes > MAX_BYTES
+                    || offset < 0 || offset >= totalBytes || offset % PART_BYTES != 0
+                    || data.length != Math.min(PART_BYTES, totalBytes - offset)) {
+                throw new IllegalArgumentException("Invalid plan graph part");
+            }
+        }
+
+        private static void encode(FriendlyByteBuf buffer, Part part) {
+            buffer.writeVarInt(part.containerId);
+            buffer.writeVarInt(part.request);
+            buffer.writeVarInt(part.totalBytes);
+            buffer.writeVarInt(part.offset);
+            buffer.writeByteArray(part.data);
+        }
+
+        private static Part decode(FriendlyByteBuf buffer) {
+            if (buffer.readableBytes() > PART_BYTES + 25) throw new DecoderException("Graph part exceeds budget");
+            try {
+                return new Part(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(),
+                        buffer.readVarInt(), buffer.readByteArray(PART_BYTES));
+            } catch (IllegalArgumentException | NullPointerException | IndexOutOfBoundsException failure) {
+                throw new DecoderException("Invalid plan graph part", failure);
+            }
+        }
+
+        public static void handle(Part part, Player player) {
+            var menu = player.containerMenu;
+            if (menu.containerId != part.containerId || !(menu instanceof AelisPlanGraphMenuBridge bridge)) return;
+            var data = bridge.appliedenhancements$acceptPlanGraphPart(part);
+            if (data == null) return;
+            var buffer = new FriendlyByteBuf(Unpooled.wrappedBuffer(data));
+            try {
+                var packet = AelisPlanGraphPayload.STREAM_CODEC.decode(buffer);
+                if (buffer.isReadable() || packet.containerId != part.containerId || packet.request != part.request) {
+                    throw new DecoderException("Mismatched plan graph transfer");
+                }
+                bridge.appliedenhancements$acceptPlanGraph(packet.request, packet.graph);
+            } finally {
+                buffer.release();
+            }
+        }
+    }
+
+    /** One bounded, ordered response owned by the requesting menu and its current plan. */
+    public static final class Assembly {
+        private final int containerId;
+        private final int request;
+        private final byte[] data;
+        private int offset;
+
+        public Assembly(Part first) {
+            if (first.offset != 0) throw new DecoderException("Missing first graph part");
+            containerId = first.containerId;
+            request = first.request;
+            data = new byte[first.totalBytes];
+        }
+
+        public byte[] append(Part part) {
+            if (part.containerId != containerId || part.request != request
+                    || part.totalBytes != data.length || part.offset != offset) {
+                throw new DecoderException("Out of order plan graph part");
+            }
+            System.arraycopy(part.data, 0, data, offset, part.data.length);
+            offset += part.data.length;
+            return offset == data.length ? data : null;
+        }
+    }
+
+    public static void handle(AelisPlanGraphPayload packet, Player player) {
+        var menu = player.containerMenu;
         if (menu.containerId == packet.containerId && menu instanceof AelisPlanGraphMenuBridge bridge) {
             bridge.appliedenhancements$acceptPlanGraph(packet.request, packet.graph);
         }

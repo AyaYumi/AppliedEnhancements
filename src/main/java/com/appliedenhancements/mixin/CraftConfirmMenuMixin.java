@@ -15,18 +15,23 @@ import appeng.me.helpers.PlayerSource;
 import appeng.menu.MenuOpener;
 import appeng.menu.me.crafting.CraftAmountMenu;
 import appeng.menu.me.crafting.CraftConfirmMenu;
-import com.appliedenhancements.runtime.NativeCraftingMenuCompat;
 import com.appliedenhancements.ae2.LongCraftingAmountMenuBridge;
 import com.appliedenhancements.ae2.LongCraftingConfirmMenuBridge;
 import com.appliedenhancements.Config;
+import com.github.appliedenhancements.integration.ae2.CraftingCalculationProgressPhase;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.appliedenhancements.network.AelisPlanGraphPayload;
+import com.appliedenhancements.network.AelisPlanGraphRequest;
+import com.appliedenhancements.plan.AelisPlanGraph;
+import com.appliedenhancements.runtime.AelisPlanGraphBuilder;
+import com.appliedenhancements.ae2.GridPlanningMenu;
+import com.appliedenhancements.runtime.CraftingSubmissionScope;
 import com.appliedenhancements.runtime.CraftingProgressSnapshotOrder;
 import com.appliedenhancements.runtime.CraftingProgressTaskBinding;
 import com.appliedenhancements.runtime.DataEnergisticsMenuCompat;
 import com.appliedenhancements.runtime.ManualCraftingInventoryLock;
-import com.appliedenhancements.runtime.TerminalAwareFuture;
 import com.github.appliedenhancements.integration.ae2.CraftingCalculationProgressHandle;
 import com.github.appliedenhancements.integration.ae2.CraftingCalculationProgressMenuBridge;
-import com.github.appliedenhancements.integration.ae2.CraftingCalculationProgressRequester;
 import com.github.appliedenhancements.integration.ae2.CraftingCalculationProgressSnapshot;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPath;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPathCarrier;
@@ -52,7 +57,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import java.util.Objects;
 import java.util.Map;
 import java.math.BigInteger;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -61,45 +65,64 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
         LongCraftingConfirmMenuBridge, AelisCalculationPathMenuBridge, com.appliedenhancements.ae2.ExactCraftingMenuBridge,
         com.appliedenhancements.ae2.ForceCraftingMenuBridge,
         com.appliedenhancements.ae2.AelisPlanGraphMenuBridge {
-    @Unique private com.appliedenhancements.plan.AelisPlanGraph appliedenhancements$planGraph;
-    @Unique private com.appliedenhancements.plan.AelisPlanGraph appliedenhancements$cachedGraph;
+    @Unique private AelisPlanGraph appliedenhancements$planGraph;
+    @Unique private AelisPlanGraph appliedenhancements$cachedGraph;
     @Unique private ICraftingPlan appliedenhancements$graphSource;
     @Unique private appeng.menu.me.crafting.CraftingPlanSummary appliedenhancements$graphBinding;
     @Unique private int appliedenhancements$graphRequest;
-    @Unique private long appliedenhancements$graphRetryAt;
-    @Unique private long appliedenhancements$lastGraphResponseTick = Long.MIN_VALUE;
-    @Unique private ICraftingPlan appliedenhancements$forcedRetryPlan;
+    @Unique private AelisPlanGraphPayload.Assembly appliedenhancements$graphAssembly;
+    @Unique private byte[] appliedenhancements$graphData;
+    @Unique private int appliedenhancements$graphOffset;
+    @Unique private int appliedenhancements$graphSendRequest;
 
     @Override
-    public com.appliedenhancements.plan.AelisPlanGraph appliedenhancements$getPlanGraph() {
-        return appliedenhancements$graphBinding == this.plan ? appliedenhancements$planGraph : null;
+    public AelisPlanGraph appliedenhancements$getPlanGraph() {
+        if (appliedenhancements$graphBinding != this.plan) {
+            appliedenhancements$graphAssembly = null;
+            return null;
+        }
+        return appliedenhancements$planGraph;
     }
 
     @Override
     public void appliedenhancements$requestPlanGraph() {
         var menu = (CraftConfirmMenu) (Object) this;
         if (!menu.isClientSide() || this.plan == null) return;
-        long now = System.nanoTime();
-        if (appliedenhancements$graphBinding == this.plan
-                && (appliedenhancements$planGraph != null || now < appliedenhancements$graphRetryAt)) return;
-        if (appliedenhancements$graphBinding != this.plan) {
-            appliedenhancements$graphRequest = appliedenhancements$graphRequest == Integer.MAX_VALUE
-                    ? 1 : appliedenhancements$graphRequest + 1;
-        }
         appliedenhancements$graphBinding = this.plan;
         appliedenhancements$planGraph = null;
-        appliedenhancements$graphRetryAt = now + 1_000_000_000L;
-        // Retries keep the same ID so a slow valid response can still satisfy this plan.
-        NetworkHandler.sendToServer(new com.appliedenhancements.network.AelisPlanGraphRequest(
-                menu.containerId, appliedenhancements$graphRequest));
+        appliedenhancements$graphAssembly = null;
+        appliedenhancements$graphRequest = appliedenhancements$graphRequest == Integer.MAX_VALUE
+                ? 1 : appliedenhancements$graphRequest + 1;
+        NetworkHandler.sendToServer(new AelisPlanGraphRequest(menu.containerId, appliedenhancements$graphRequest));
     }
 
     @Override
-    public void appliedenhancements$acceptPlanGraph(int request, com.appliedenhancements.plan.AelisPlanGraph graph) {
+    public void appliedenhancements$acceptPlanGraph(int request, AelisPlanGraph graph) {
         var menu = (CraftConfirmMenu) (Object) this;
         if (menu.isClientSide() && request == appliedenhancements$graphRequest
                 && this.plan != null && appliedenhancements$graphBinding == this.plan) {
+            appliedenhancements$graphAssembly = null;
             appliedenhancements$planGraph = graph;
+        }
+    }
+
+    @Override
+    public byte[] appliedenhancements$acceptPlanGraphPart(AelisPlanGraphPayload.Part part) {
+        var menu = (CraftConfirmMenu) (Object) this;
+        if (!menu.isClientSide() || part.containerId() != menu.containerId
+                || part.request() != appliedenhancements$graphRequest || this.plan == null
+                || appliedenhancements$graphBinding != this.plan || appliedenhancements$planGraph != null) return null;
+        if (appliedenhancements$graphAssembly == null) {
+            if (part.offset() != 0) return null;
+            appliedenhancements$graphAssembly = new AelisPlanGraphPayload.Assembly(part);
+        }
+        try {
+            var data = appliedenhancements$graphAssembly.append(part);
+            if (data != null) appliedenhancements$graphAssembly = null;
+            return data;
+        } catch (RuntimeException failure) {
+            appliedenhancements$graphAssembly = null;
+            throw failure;
         }
     }
 
@@ -108,35 +131,67 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
         var menu = (CraftConfirmMenu) (Object) this;
         if (!(menu.getPlayer() instanceof ServerPlayer player) || player.containerMenu != menu
                 || !menu.stillValid(player) || this.result == null
-                || appliedenhancements$resolveCalculationPath(this.result) != AelisCalculationPath.AELIS) return;
-        long tick = player.serverLevel().getGameTime();
-        if (appliedenhancements$graphSource == this.result
-                && appliedenhancements$lastGraphResponseTick != Long.MIN_VALUE
-                && tick - appliedenhancements$lastGraphResponseTick < 10) return;
-        appliedenhancements$lastGraphResponseTick = tick;
+                || !appliedenhancements$resolveCalculationPath(this.result).isAelisAttempt()) return;
+        if (appliedenhancements$graphSource == this.result && appliedenhancements$graphSendRequest == request) return;
         if (appliedenhancements$graphSource != this.result) {
             appliedenhancements$graphSource = this.result;
-            try {
-                appliedenhancements$cachedGraph = com.appliedenhancements.runtime.AelisPlanGraphBuilder.build(this.result);
-                // AE2 15 serializes keys through FriendlyByteBuf and NBT, without a registry buffer.
-                var buffer = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
-                try {
-                    com.appliedenhancements.network.AelisPlanGraphPayload.STREAM_CODEC.encode(buffer,
-                            new com.appliedenhancements.network.AelisPlanGraphPayload(menu.containerId, request,
-                                    appliedenhancements$cachedGraph));
-                } finally {
-                    buffer.release();
-                }
-            } catch (RuntimeException | LinkageError unavailable) {
-                appliedenhancements$cachedGraph = new com.appliedenhancements.plan.AelisPlanGraph(
-                        java.util.List.of(), java.util.List.of(), -1, false);
-                com.appliedenhancements.runtime.AelisPlanningLog.warning("plan_graph",
-                        "Could not read the optional crafting dependency graph; original plan retained", unavailable);
+            appliedenhancements$cachedGraph = null;
+        }
+        appliedenhancements$graphData = null;
+        appliedenhancements$graphOffset = 0;
+        appliedenhancements$graphSendRequest = request;
+        AelisPlanGraphPayload packet;
+        byte[] data;
+        try {
+            if (appliedenhancements$cachedGraph == null) {
+                appliedenhancements$cachedGraph = AelisPlanGraphBuilder.build(this.result);
+            }
+            packet = new AelisPlanGraphPayload(menu.containerId, request, appliedenhancements$cachedGraph);
+            data = packet.encodeForTransfer();
+        } catch (RuntimeException | LinkageError unavailable) {
+            appliedenhancements$cachedGraph = new AelisPlanGraph(java.util.List.of(), java.util.List.of(), -1, false);
+            packet = new AelisPlanGraphPayload(menu.containerId, request, appliedenhancements$cachedGraph);
+            data = null;
+            com.appliedenhancements.runtime.AelisPlanningLog.warning("plan_graph",
+                    "Could not read the optional crafting dependency graph; original plan retained", unavailable);
+        }
+        if (data != null) {
+            if (data.length > AelisPlanGraphPayload.MAX_DIRECT_BYTES) {
+                appliedenhancements$graphData = data;
+                return;
             }
         }
-        NetworkHandler.sendToPlayer(player, new com.appliedenhancements.network.AelisPlanGraphPayload(
-                menu.containerId, request, appliedenhancements$cachedGraph));
+        NetworkHandler.sendToPlayer(player, packet);
     }
+
+    @Inject(method = { "broadcastChanges", "m_38946_" }, at = @At("RETURN"))
+    private void appliedenhancements$streamPlanGraph(CallbackInfo callback) {
+        var data = appliedenhancements$graphData;
+        if (data == null) return;
+        var menu = (CraftConfirmMenu) (Object) this;
+        if (!(menu.getPlayer() instanceof ServerPlayer player) || player.containerMenu != menu
+                || !menu.stillValid(player) || this.result == null || appliedenhancements$graphSource != this.result) {
+            appliedenhancements$graphData = null;
+            return;
+        }
+        // One part per menu tick keeps even incompressible component data below the frame limit.
+        int offset = appliedenhancements$graphOffset;
+        int end = Math.min(data.length, offset + AelisPlanGraphPayload.PART_BYTES);
+        NetworkHandler.sendToPlayer(player, new AelisPlanGraphPayload.Part(menu.containerId,
+                appliedenhancements$graphSendRequest, data.length, offset, java.util.Arrays.copyOfRange(data, offset, end)));
+        appliedenhancements$graphOffset = end;
+        if (end == data.length) appliedenhancements$graphData = null;
+    }
+
+    @Inject(method = { "removed", "m_6877_" }, at = @At("HEAD"))
+    private void appliedenhancements$discardGraphTransfer(net.minecraft.world.entity.player.Player player,
+            CallbackInfo callback) {
+        appliedenhancements$graphData = null;
+        appliedenhancements$graphAssembly = null;
+        appliedenhancements$cachedGraph = null;
+        appliedenhancements$graphSource = null;
+    }
+    @Unique private ICraftingPlan appliedenhancements$forcedRetryPlan;
     @Unique private BigInteger appliedenhancements$exactRequestedAmount;
 
     @Override public boolean appliedenhancements$planExact(AEKey what, BigInteger requested) {
@@ -153,6 +208,8 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
 
     @Shadow
     private ICraftingPlan result;
+
+    @Shadow private int amount;
 
     @Shadow
     private AEKey whatToCraft;
@@ -178,7 +235,8 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
     private long appliedenhancements$lastProgressSyncTick = Long.MIN_VALUE;
 
     @Unique
-    private long appliedenhancements$terminalProgressSentGeneration = -1;
+    private CraftingCalculationProgressPhase appliedenhancements$terminalPhaseSent;
+    @Unique private boolean appliedenhancements$hasPlanned;
 
     @Unique
     private AelisCalculationPath appliedenhancements$calculationPath = AelisCalculationPath.AE2_NATIVE;
@@ -310,27 +368,30 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
     }
 
     @Unique
-    private CraftingProgressTaskBinding.Task appliedenhancements$startProgressTask(
-            boolean progressDisplayEnabled) {
+    private CraftingCalculationProgressHandle appliedenhancements$beginTask(CraftingCalculationProgressHandle received) {
         long generation = appliedenhancements$nextProgressGeneration.incrementAndGet();
         if (generation <= 0) {
             appliedenhancements$nextProgressGeneration.set(1);
             generation = 1;
         }
-        var initialProgress = new CraftingCalculationProgressHandle(generation);
-        var task = appliedenhancements$progressBinding.begin(progressDisplayEnabled ? initialProgress : null);
-        // A new generation invalidates the previous summary even with detailed progress disabled.
-        // Send this before the calculation can complete and publish its replacement plan.
-        var menu = (CraftConfirmMenu) (Object) this;
-        if (menu.getPlayer() instanceof ServerPlayer player && player.containerMenu == menu) {
-            NetworkHandler.sendToPlayer(player,
-                    new CraftingCalculationProgressPayload(menu.containerId, initialProgress.snapshot(1)));
-        }
+        var progress = received == null ? new CraftingCalculationProgressHandle(generation) : received;
+        if (received != null) received.received(generation);
+        appliedenhancements$progressBinding.begin(progress);
         appliedenhancements$progressRevision = 1;
+        var menu = (CraftConfirmMenu) (Object) this;
+        boolean replacingPlan = appliedenhancements$hasPlanned;
+        appliedenhancements$hasPlanned = true;
+        if (replacingPlan && menu.getPlayer() instanceof ServerPlayer player && player.containerMenu == menu) {
+            // Invalidate the previous summary before any replacement metadata is sent.
+            var started = new CraftingCalculationProgressSnapshot(generation, appliedenhancements$progressRevision,
+                    CraftingCalculationProgressPhase.QUEUED, AelisCalculationPath.AE2_NATIVE,
+                    0, 0, 0, -1, 0, 0, false);
+            NetworkHandler.sendToPlayer(player, new CraftingCalculationProgressPayload(menu.containerId, started));
+        }
         appliedenhancements$lastProgressSyncTick = Long.MIN_VALUE;
-        appliedenhancements$terminalProgressSentGeneration = -1;
+        appliedenhancements$terminalPhaseSent = null;
         appliedenhancements$calculationPath = AelisCalculationPath.AE2_NATIVE;
-        return task;
+        return progress;
     }
 
     @Unique
@@ -357,7 +418,8 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
         appliedenhancements$graphBinding = null;
         appliedenhancements$graphSource = null;
         appliedenhancements$cachedGraph = null;
-        appliedenhancements$graphRetryAt = 0;
+        appliedenhancements$graphData = null;
+        appliedenhancements$graphAssembly = null;
         appliedenhancements$forcedRetryPlan = null;
         appliedenhancements$calculationPath = AelisCalculationPath.AE2_NATIVE;
         appliedenhancements$cyclicCraftAmounts = Map.of();
@@ -369,16 +431,11 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
         appliedenhancements$bigIntegerFinalAmount = null;
     }
 
-    // Forge's runtime remapper may resolve a missing int/long overload by name.
-    // Callback-only injection works for both upstream and UELM signatures.
     @Inject(method = "planJob", at = @At("HEAD"))
-    private void appliedenhancements$beforeNativePlan(CallbackInfoReturnable<Boolean> callback) {
-        appliedenhancements$cancelProgressBeforePlan(0, CalculationStrategy.REPORT_MISSING_ITEMS);
-    }
-
-    @Unique
-    private void appliedenhancements$cancelProgressBeforePlan(long amount, CalculationStrategy strategy) {
-        if (!((CraftConfirmMenu) (Object) this).isClientSide()) {
+    private void appliedenhancements$beforeNativePlan(AEKey key, int amount, CalculationStrategy strategy,
+            CallbackInfoReturnable<Boolean> callback) {
+        var menu = (CraftConfirmMenu) (Object) this;
+        if (!menu.isClientSide() && (GridPlanningMenu.enabled(menu) || appliedenhancements$hasPlanned)) {
             appliedenhancements$clearDisplayedPlan();
             if (!appliedenhancements$replanningAfterReservationConflict) {
                 appliedenhancements$reservationConflictReplans = 0;
@@ -400,7 +457,7 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
     @Unique private boolean appliedenhancements$planRequested(AEKey what, long requestedAmount,
             CalculationStrategy strategy, BigInteger exact) {
         var menu = (CraftConfirmMenu) (Object) this;
-        if (menu.isClientSide() || what == null || requestedAmount <= 0 || strategy == null
+        if (menu.isClientSide() || !GridPlanningMenu.enabled(menu) || what == null || requestedAmount <= 0 || strategy == null
                 || !Config.MAX_CRAFTING_ORDER_AMOUNT.get().isEnabled()) {
             return false;
         }
@@ -428,7 +485,7 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
         appliedenhancements$clearDisplayedPlan();
         menu.clearError();
         this.whatToCraft = what;
-        NativeCraftingMenuCompat.setAmount(menu, requestedAmount);
+        this.amount = (int) Math.min(Integer.MAX_VALUE, requestedAmount);
         this.appliedenhancements$requestedAmount = requestedAmount;
         this.appliedenhancements$exactRequestedAmount = exact;
 
@@ -444,27 +501,23 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
             }
         };
 
-        var progressTask = appliedenhancements$startProgressTask(
-                Config.ENABLE_PROGRESS_DISPLAY.get());
-        var progress = progressTask.progress();
-        ICraftingSimulationRequester effectiveRequester = requester;
-        if (progress != null) {
-            effectiveRequester = new CraftingCalculationProgressRequester(requester, progress);
-        }
-        try {
+        var progress = appliedenhancements$beginTask(null);
+        progress.requested(what, exact != null ? exact : BigInteger.valueOf(requestedAmount));
+        try (var scope = CraftingSubmissionScope.withProgress(progress)) {
             Future<ICraftingPlan> rawJob = exact != null
-                    ? com.appliedenhancements.api.AelisExactCraftingService.begin(menu.getLevel(), effectiveRequester,
+                    ? com.appliedenhancements.api.AelisExactCraftingService.begin(menu.getLevel(), requester,
                             new com.appliedenhancements.api.AelisCraftingRequest(what, exact, strategy))
                     : grid.getCraftingService().beginCraftingCalculation(
                     menu.getLevel(),
-                    effectiveRequester,
+                    requester,
                     what,
                     requestedAmount,
                     strategy);
-            this.job = appliedenhancements$observeCalculationJob(rawJob, progressTask);
+            this.job = rawJob;
+            progress.bind(rawJob);
             return true;
         } catch (RuntimeException | Error failure) {
-            appliedenhancements$finishFailedProgress(progressTask, failure);
+            appliedenhancements$submissionFailed(progress, failure);
             throw failure;
         }
     }
@@ -473,11 +526,17 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
     private void appliedenhancements$replanLong(CallbackInfo callback) {
         var menu = (CraftConfirmMenu) (Object) this;
         if (menu.isClientSide()) {
-            appliedenhancements$clearDisplayedPlan();
+            if (GridPlanningMenu.enabled(menu)) appliedenhancements$clearDisplayedPlan();
             return;
         }
         if (!appliedenhancements$replanningAfterReservationConflict) {
             appliedenhancements$reservationConflictReplans = 0;
+        }
+        if (appliedenhancements$requestedAmount > Integer.MAX_VALUE && !GridPlanningMenu.enabled(menu)) {
+            menu.clearError();
+            menu.getPlayer().displayClientMessage(Component.translatable("appliedenhancements.error.aelis.replan_disabled"), true);
+            callback.cancel();
+            return;
         }
         if (appliedenhancements$exactRequestedAmount != null && whatToCraft != null) {
             if (!appliedenhancements$planRequested(whatToCraft,
@@ -503,6 +562,7 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
         if (!menu.isClientSide()) {
             appliedenhancements$releaseInventoryReservation();
         }
+        if (!GridPlanningMenu.enabled(menu) && appliedenhancements$requestedAmount <= Integer.MAX_VALUE) return;
         long requestedAmount = appliedenhancements$effectiveRequestedAmount(menu);
         if (!(menu.getPlayer() instanceof ServerPlayer player)
                 || requestedAmount <= Integer.MAX_VALUE
@@ -511,6 +571,11 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
             return;
         }
 
+        if (!GridPlanningMenu.enabled(menu)) {
+            menu.getHost().returnToMainMenu(player, menu);
+            callback.cancel();
+            return;
+        }
         menu.clearError();
         MenuOpener.open(CraftAmountMenu.TYPE, player, menu.getLocator());
         if (player.containerMenu instanceof CraftAmountMenu amountMenu
@@ -533,7 +598,7 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
             return appliedenhancements$requestedAmount;
         }
         return DataEnergisticsMenuCompat.requestedAmount(menu)
-                .orElse(Math.max(0L, NativeCraftingMenuCompat.amount(menu)));
+                .orElse(Math.max(0L, this.amount));
     }
 
     @WrapOperation(method = "planJob", at = @At(value = "INVOKE",
@@ -546,89 +611,111 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
             long amount,
             CalculationStrategy strategy,
             Operation<Future<ICraftingPlan>> original) {
+        if (!GridPlanningMenu.enabled(this)) return original.call(craftingService, level, requester, what, amount, strategy);
         appliedenhancements$requestedAmount = amount;
         appliedenhancements$calculationStrategy = strategy;
-        var progressTask = appliedenhancements$startProgressTask(
-                Config.ENABLE_PROGRESS_DISPLAY.get());
-        var progress = progressTask.progress();
-        ICraftingSimulationRequester effectiveRequester = requester;
-        if (progress != null) {
-            effectiveRequester = new CraftingCalculationProgressRequester(requester, progress);
-        }
-        try {
+        var progress = appliedenhancements$beginTask(null);
+        progress.requested(what, BigInteger.valueOf(amount));
+        try (var scope = CraftingSubmissionScope.withProgress(progress)) {
             Future<ICraftingPlan> rawJob = original.call(
                     craftingService,
                     level,
-                    effectiveRequester,
+                    requester,
                     what,
                     amount,
                     strategy);
-            return appliedenhancements$observeCalculationJob(rawJob, progressTask);
+            progress.bind(rawJob);
+            return rawJob;
         } catch (RuntimeException | Error failure) {
-            appliedenhancements$finishFailedProgress(progressTask, failure);
+            appliedenhancements$submissionFailed(progress, failure);
             throw failure;
         }
     }
 
     @Unique
-    private Future<ICraftingPlan> appliedenhancements$observeCalculationJob(
-            Future<ICraftingPlan> rawJob,
-            CraftingProgressTaskBinding.Task progressTask) {
-        Objects.requireNonNull(rawJob, "Crafting service returned a null planning future");
-        return new TerminalAwareFuture<>(
-                rawJob,
-                plan -> {
-                    if (!appliedenhancements$progressBinding.isCurrent(progressTask)) {
-                        return;
-                    }
-                    var progress = progressTask.progress();
-                    AelisCalculationPath path = appliedenhancements$resolveCalculationPath(plan);
-                    appliedenhancements$calculationPath = path;
-                    if (progress != null) {
-                        progress.complete(path);
-                    }
-                },
-                failure -> {
-                    if (!appliedenhancements$progressBinding.isCurrent(progressTask)) {
-                        return;
-                    }
-                    appliedenhancements$finishFailedProgress(progressTask, failure);
-
-                },
-                () -> {
-                    if (appliedenhancements$progressBinding.isCurrent(progressTask)
-                            && progressTask.progress() != null) {
-                        progressTask.progress().cancel();
-                    }
-                });
-    }
-
-    @Unique
-    private void appliedenhancements$finishFailedProgress(
-            CraftingProgressTaskBinding.Task progressTask, Throwable failure) {
-        if (!appliedenhancements$progressBinding.isCurrent(progressTask)) {
-            return;
-        }
-        var progress = progressTask.progress();
-        if (progress == null) {
-            return;
-        }
-        if (appliedenhancements$isCancellation(failure)) {
-            progress.cancel();
-        } else {
-            progress.fail();
+    private void appliedenhancements$submissionFailed(CraftingCalculationProgressHandle progress, Throwable failure) {
+        progress.deliveryFailed(failure);
+        var menu = (CraftConfirmMenu) (Object) this;
+        if (menu.getPlayer() instanceof ServerPlayer player) {
+            appliedenhancements$sendCalculationProgress(player, menu);
+            player.sendSystemMessage(Component.translatable("gui.appliedenhancements.plan.failed"));
+            menu.setValidMenu(false);
         }
     }
 
+    @org.spongepowered.asm.mixin.Dynamic
+    @WrapMethod(method = "data_energistics$planJob(Lappeng/api/stacks/AEKey;JLappeng/api/networking/crafting/CalculationStrategy;)Z", require = 0)
+    private boolean appliedenhancements$dataJob(AEKey key, long count, CalculationStrategy strategy,
+            Operation<Boolean> original) {
+        return appliedenhancements$dataSubmission(key, BigInteger.valueOf(count), () -> original.call(key, count, strategy));
+    }
+
+    @org.spongepowered.asm.mixin.Dynamic
+    @WrapMethod(method = "data_energistics$planJob(Lappeng/api/stacks/AEKey;Ljava/math/BigInteger;Lappeng/api/networking/crafting/CalculationStrategy;)Z", require = 0)
+    private boolean appliedenhancements$dataExactJob(AEKey key, BigInteger count, CalculationStrategy strategy,
+            Operation<Boolean> original) {
+        return appliedenhancements$dataSubmission(key, count, () -> original.call(key, count, strategy));
+    }
+
     @Unique
-    private static boolean appliedenhancements$isCancellation(Throwable failure) {
-        for (Throwable current = failure; current != null; current = current.getCause()) {
-            if (current instanceof CancellationException
-                    || current instanceof InterruptedException) {
-                return true;
+    private boolean appliedenhancements$dataSubmission(AEKey key, BigInteger count, java.util.function.BooleanSupplier submit) {
+        if (!GridPlanningMenu.enabled(this)) return submit.getAsBoolean();
+        appliedenhancements$exactRequestedAmount = count.bitLength() > 63 ? count : null;
+        appliedenhancements$requestedAmount = count.min(BigInteger.valueOf(Long.MAX_VALUE)).longValue();
+        appliedenhancements$releaseInventoryReservation();
+        appliedenhancements$clearDisplayedPlan();
+        var progress = appliedenhancements$beginTask(null);
+        progress.requested(key, count);
+        try (var scope = CraftingSubmissionScope.withProgress(progress)) {
+            boolean accepted = submit.getAsBoolean();
+            if (accepted) progress.bind(job);
+            else progress.cancel();
+            return accepted;
+        } catch (RuntimeException | Error failure) {
+            appliedenhancements$submissionFailed(progress, failure);
+            throw failure;
+        }
+    }
+
+    @Inject(method = "setJob", at = @At("HEAD"))
+    private void appliedenhancements$receiveJob(Future<ICraftingPlan> incoming, CallbackInfo callback) {
+        if (((CraftConfirmMenu) (Object) this).isClientSide()) return;
+        var current = appliedenhancements$progressBinding.currentProgress();
+        if (current != null && current.owns(incoming)) return;
+        if (incoming == null) {
+            appliedenhancements$cancelProgress();
+            return;
+        }
+        var received = CraftingSubmissionScope.claim(incoming);
+        if (received == null && !GridPlanningMenu.enabled(this)) {
+            if (current != null) {
+                appliedenhancements$cancelProgress();
+                appliedenhancements$releaseInventoryReservation();
+                appliedenhancements$clearDisplayedPlan();
             }
+            return;
         }
-        return false;
+        appliedenhancements$releaseInventoryReservation();
+        appliedenhancements$clearDisplayedPlan();
+        this.result = null;
+        var progress = appliedenhancements$beginTask(received);
+        if (received == null) progress.requested(whatToCraft, BigInteger.valueOf(appliedenhancements$effectiveRequestedAmount((CraftConfirmMenu) (Object) this)));
+        progress.bind(incoming);
+    }
+
+    @org.spongepowered.asm.mixin.injection.ModifyArg(method = {"broadcastChanges", "m_38946_"}, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/entity/player/Player;sendSystemMessage(Lnet/minecraft/network/chat/Component;)V", remap = true))
+    private Component appliedenhancements$planFailed(Component message,
+            @com.llamalad7.mixinextras.sugar.Local Throwable failure) {
+        var progress = appliedenhancements$progressBinding.currentProgress();
+        if (progress == null || !progress.owns(job)) return message;
+        var menu = (CraftConfirmMenu) (Object) this;
+        boolean cancelled = job.isCancelled();
+        if (cancelled) progress.cancel();
+        else progress.deliveryFailed(failure);
+        appliedenhancements$clearDisplayedPlan();
+        if (menu.getPlayer() instanceof ServerPlayer player) appliedenhancements$sendCalculationProgress(player, menu);
+        return Component.translatable(cancelled ? "gui.appliedenhancements.plan.cancelled" : "gui.appliedenhancements.plan.failed");
     }
 
     @Unique
@@ -636,7 +723,7 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
         AelisCalculationPath carriedPath = plan instanceof AelisCalculationPathCarrier carrier
                 ? carrier.molecularmanipulator$getCalculationPath()
                 : null;
-        if (carriedPath != null && carriedPath != AelisCalculationPath.AE2_NATIVE) {
+        if (carriedPath != null && (carriedPath != AelisCalculationPath.AE2_NATIVE || plan instanceof CraftingPlan)) {
             return carriedPath;
         }
         if (plan != null && !(plan instanceof CraftingPlan)) {
@@ -657,8 +744,13 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
 
         // The first progress snapshot of a generation clears the previous plan on the client.
         // Publish it before the replacement plan's metadata and AE2 summary.
-        appliedenhancements$sendCalculationProgress(player, menu);
         var path = appliedenhancements$resolveCalculationPath(this.result);
+        var progress = appliedenhancements$progressBinding.currentProgress();
+        if (!path.isAelisAttempt() && progress == null && !appliedenhancements$hasPlanned) return;
+        // A native replacement must clear any previous AELIS metadata on the client once.
+        appliedenhancements$hasPlanned = progress != null || path.isAelisAttempt();
+        if (progress != null && progress.owns(job)) progress.complete(path);
+        appliedenhancements$sendCalculationProgress(player, menu);
         Map<AEKey, Long> cyclicCraftAmounts =
                 this.result instanceof AelisCyclicCraftAmountsCarrier carrier
                         ? carrier.appliedenhancements$getCyclicCraftAmounts()
@@ -698,8 +790,7 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
     private void appliedenhancements$syncCalculationProgress(CallbackInfo callback) {
         var menu = (CraftConfirmMenu) (Object) this;
         var progress = appliedenhancements$progressBinding.currentProgress();
-        if (!Config.ENABLE_PROGRESS_DISPLAY.get()
-                || menu.isClientSide()
+        if (menu.isClientSide()
                 || progress == null
                 || !(menu.getPlayer() instanceof ServerPlayer player)) {
             return;
@@ -717,7 +808,8 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
         if (menu.isClientSide()) {
             return;
         }
-        if (!ManualCraftingInventoryLock.enabled()) {
+        if (!ManualCraftingInventoryLock.enabled()
+                || this.result != null && appliedenhancements$resolveCalculationPath(this.result) != AelisCalculationPath.AELIS) {
             appliedenhancements$releaseInventoryReservation();
             return;
         }
@@ -754,7 +846,6 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
         this.result = forced;
         if (appliedenhancements$reservedPlan == original) appliedenhancements$reservedPlan = forced;
         try {
-            // Both upstream AE2 and UELM expose startJob(); retain their native CPU checks.
             menu.startJob();
         } finally {
             if (this.result == forced) this.result = original;
@@ -762,32 +853,12 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
         }
     }
 
-    // Regex selectors retain the descriptor during Forge's permissive remap
-    // fallback; an absent overload must never bind to the other signature.
-    @com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod(
-            method = "name=/^startJob$/ desc=/^\\(\\)V$/", require = 0)
+    @WrapMethod(method = "startJob")
     private void appliedenhancements$ownReservationThroughoutStart(Operation<Void> original) {
         if (this.result != null && this.result == appliedenhancements$forcedRetryPlan && this.result.simulation()) {
             appliedenhancements$startForced();
             return;
         }
-        appliedenhancements$startWithReservation(() -> original.call());
-    }
-
-    // UELM's allow-missing overload submits through a concrete service and an
-    // additional enum. Protect the entire native call instead of its descriptor.
-    @com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod(
-            method = "name=/^startJob$/ desc=/^\\(Z\\)V$/", require = 0)
-    private void appliedenhancements$ownReservationThroughoutUelmStart(boolean allowMissing, Operation<Void> original) {
-        if (this.result != null && this.result == appliedenhancements$forcedRetryPlan && this.result.simulation()) {
-            appliedenhancements$startForced();
-            return;
-        }
-        appliedenhancements$startWithReservation(() -> original.call(allowMissing));
-    }
-
-    @Unique
-    private void appliedenhancements$startWithReservation(Runnable start) {
         if (!ManualCraftingInventoryLock.enabled()) {
             appliedenhancements$releaseInventoryReservation();
         }
@@ -795,15 +866,15 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
                 ? appliedenhancements$inventoryReservation
                 : null;
         try {
-            if (reservation == null) start.run();
-            else reservation.submit(() -> { start.run(); return null; });
+            if (reservation == null) original.call();
+            else reservation.submit(() -> original.call());
         } catch (RuntimeException | Error failure) {
             appliedenhancements$releaseInventoryReservation();
             throw failure;
         }
     }
 
-    @WrapOperation(method = "name=/^startJob$/ desc=/^\\(Z?\\)V$/", at = @At(value = "INVOKE",
+    @WrapOperation(method = "startJob", at = @At(value = "INVOKE",
             target = "Lappeng/api/networking/crafting/ICraftingSubmitResult;successful()Z"))
     private boolean appliedenhancements$releaseSuccessfulReservation(ICraftingSubmitResult result, Operation<Boolean> original) {
         boolean successful = original.call(result);
@@ -859,9 +930,8 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
                                     this.whatToCraft,
                                     appliedenhancements$requestedAmount,
                                     appliedenhancements$calculationStrategy)
-                            : NativeCraftingMenuCompat.plan(menu,
-                                    this.whatToCraft,
-                                    appliedenhancements$requestedAmount,
+                            : menu.planJob(this.whatToCraft,
+                                    Math.toIntExact(appliedenhancements$requestedAmount),
                                     appliedenhancements$calculationStrategy));
         } finally {
             appliedenhancements$replanningAfterReservationConflict = false;
@@ -894,21 +964,21 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
     private void appliedenhancements$sendCalculationProgress(
             ServerPlayer player, CraftConfirmMenu menu) {
         var progress = appliedenhancements$progressBinding.currentProgress();
-        if (!Config.ENABLE_PROGRESS_DISPLAY.get()
-                || progress == null
-                || progress.terminal()
-                && appliedenhancements$terminalProgressSentGeneration
-                        == progress.generation()) {
-            return;
-        }
-
-        appliedenhancements$lastProgressSyncTick = player.serverLevel().getGameTime();
+        if (progress == null) return;
         var snapshot = progress.snapshot(++appliedenhancements$progressRevision);
+        if (snapshot.phase() == CraftingCalculationProgressPhase.IDLE
+                || snapshot.phase() == appliedenhancements$terminalPhaseSent) return;
+        if (!Config.ENABLE_PROGRESS_DISPLAY.get()) {
+            if (!snapshot.phase().terminal()) return;
+            snapshot = new CraftingCalculationProgressSnapshot(snapshot.generation(), snapshot.revision(),
+                    snapshot.phase(), snapshot.path(), 0, 0, 0, -1, 0, 0, false);
+        }
+        appliedenhancements$lastProgressSyncTick = player.serverLevel().getGameTime();
         NetworkHandler.sendToPlayer(
                 player,
                 new CraftingCalculationProgressPayload(menu.containerId, snapshot));
         if (snapshot.phase().terminal()) {
-            appliedenhancements$terminalProgressSentGeneration = snapshot.generation();
+            appliedenhancements$terminalPhaseSent = snapshot.phase();
         }
     }
 
@@ -930,15 +1000,12 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
             appliedenhancements$idleTicksWithoutPlanning = 0;
             return;
         }
+        if (!GridPlanningMenu.enabled(menu)) return;
         if (++appliedenhancements$idleTicksWithoutPlanning
                 < APPLIEDENHANCEMENTS_STALLED_PLAN_TICKS) {
             return;
         }
         appliedenhancements$idleTicksWithoutPlanning = 0;
-        com.appliedenhancements.runtime.AelisPlanningLog.warn(
-                "Crafting plan screen #{} had no planning job for {} ticks; closing it (what={}, amount={})",
-                menu.containerId, APPLIEDENHANCEMENTS_STALLED_PLAN_TICKS,
-                this.whatToCraft, NativeCraftingMenuCompat.amount(menu));
         player.sendSystemMessage(Component.translatable(
                 "message.appliedenhancements.crafting_plan_stalled"));
         menu.goBack();

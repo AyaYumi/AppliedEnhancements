@@ -19,9 +19,9 @@ public abstract class CraftingStatusTableRendererExactMixin {
     @Inject(method = "getEntryBackgroundColor(Lappeng/menu/me/crafting/CraftingStatusEntry;)I", at = @At("HEAD"), cancellable = true)
     private void appliedenhancements$activeBackground(
             CraftingStatusEntry entry, CallbackInfoReturnable<Integer> ci) {
-        var lastBatch = ((ExactCraftingStatusEntry) entry).appliedenhancements$getLastBatch();
-        if (lastBatch != null
-                || com.appliedenhancements.runtime.ExactCraftingStatus.active(entry).signum() > 0) {
+        var exact = (ExactCraftingStatusEntry) entry;
+        var active = exact.appliedenhancements$getActive();
+        if (exact.appliedenhancements$getLastBatch() != null || active != null && active.signum() > 0) {
             ci.setReturnValue(ACTIVE_BACKGROUND_COLOR);
         }
     }

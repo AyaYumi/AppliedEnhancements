@@ -7,9 +7,11 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
+import org.slf4j.helpers.MessageFormatter;
 
 /** Keeps repeated crafting and compatibility failures from flooding logs. */
 public final class AelisPlanningLog {
+    private static final int MAX_MESSAGE_LENGTH = 1024;
     private static final RateLimiter WARNINGS =
             new RateLimiter(Duration.ofMinutes(1).toNanos(), 128, 8, System::nanoTime);
     private static final RateLimiter ERRORS =
@@ -17,11 +19,10 @@ public final class AelisPlanningLog {
 
     private AelisPlanningLog() {}
 
-    /** Actual compatibility defects remain warnings, but automatic retry loops cannot spam them. */
+    /** Summarizes recoverable failures that can recur in a scheduling or UI loop. */
     public static void warning(String category, String message, Object... arguments) {
-        if (AppliedEnhancements.LOGGER.isWarnEnabled() && WARNINGS.permit(category)) {
-            AppliedEnhancements.LOGGER.warn(message, arguments);
-        }
+        if (!AppliedEnhancements.LOGGER.isWarnEnabled() || !WARNINGS.permit(category)) return;
+        AppliedEnhancements.LOGGER.warn(formatFault(message, arguments));
     }
 
     public static void warn(String message, Object... arguments) {
@@ -30,8 +31,25 @@ public final class AelisPlanningLog {
 
     public static void error(String message, Object... arguments) {
         if (AppliedEnhancements.LOGGER.isErrorEnabled() && ERRORS.permit(message)) {
-            AppliedEnhancements.LOGGER.error(message, arguments);
+            AppliedEnhancements.LOGGER.error(formatFault(message, arguments));
         }
+    }
+
+    static String formatFault(String message, Object... arguments) {
+        if (arguments.length != 0) {
+            var formatted = MessageFormatter.arrayFormat(message, arguments);
+            message = formatted.getMessage();
+            if (formatted.getThrowable() != null) {
+                message += " (" + formatted.getThrowable() + ")";
+            }
+        }
+        if (message.length() > MAX_MESSAGE_LENGTH) {
+            // Keep the fault description and its final cause, even for very large crafting amounts.
+            int tailLength = MAX_MESSAGE_LENGTH / 4;
+            message = message.substring(0, MAX_MESSAGE_LENGTH - tailLength - 3) + "..."
+                    + message.substring(message.length() - tailLength);
+        }
+        return message.replace('\r', ' ').replace('\n', ' ');
     }
 
     static final class RateLimiter {

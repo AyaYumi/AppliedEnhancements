@@ -7,6 +7,8 @@ import appeng.crafting.pattern.AEProcessingPattern;
 import appeng.helpers.patternprovider.PatternProviderLogic;
 import appeng.helpers.patternprovider.PatternProviderTarget;
 import com.appliedenhancements.runtime.AelisPlanningLog;
+import com.appliedenhancements.config.PlannerIntegration;
+import com.appliedenhancements.runtime.AelisCycleDispatchScope;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
@@ -28,7 +30,8 @@ public abstract class ProcessingPatternPushMixin {
         if (!original.call(provider, target, inputs)) {
             return false;
         }
-        if (details.getClass() != AEProcessingPattern.class) {
+        if (details.getClass() != AEProcessingPattern.class
+                || !PlannerIntegration.enabled() && AelisCycleDispatchScope.currentRuntime() == null) {
             return true;
         }
         var pattern = (AEProcessingPattern) details;

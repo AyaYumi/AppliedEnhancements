@@ -1,0 +1,4 @@
+{
+  "parent": "ae2:item/import_bus",
+  "textures": { "front": "appliedenhancements:part/enhanced_import_bus" }
+}

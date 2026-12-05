@@ -2,6 +2,7 @@ package com.github.appliedenhancements.integration.ae2;
 
 import appeng.api.crafting.IPatternDetails;
 import appeng.crafting.CraftingTreeNode;
+import appeng.crafting.CraftingTreeProcess;
 import appeng.crafting.CraftBranchFailure;
 import appeng.crafting.inv.CraftingSimulationState;
 
@@ -20,8 +21,11 @@ public interface AelisCraftingTreeProcessBridge {
 
     void molecularmanipulator$setPossible(boolean possible);
 
-    void molecularmanipulator$request(CraftingSimulationState inventory,
-            long patternTimes) throws CraftBranchFailure, InterruptedException;
+    default void molecularmanipulator$request(CraftingSimulationState inventory,
+            long patternTimes) throws CraftBranchFailure, InterruptedException {
+        com.github.appliedenhancements.crafting.aelis.AelisCompatibilityExecutor.request(
+                (CraftingTreeProcess) this, inventory, patternTimes);
+    }
 
     boolean molecularmanipulator$hasMultiplePaths();
 }

@@ -18,12 +18,12 @@ public abstract class CraftAmountScreenMixin {
 
     @WrapMethod(method = "updateBeforeRender")
     private void appliedenhancements$updateExact(Operation<Void> original) {
-        original.call();
-        if (!ServerConfigSyncState.isLongRangeCraftingEnabled()) return;
-        var widget = (LongNumberEntryWidgetBridge) amountToCraft;
-        widget.appliedenhancements$enableExactInput();
-        amountToCraft.setMaxValue(ServerConfigSyncState.getMaxCraftingOrderAmount());
         var menu = ((CraftAmountScreen) (Object) this).getMenu();
+        var mode = ServerConfigSyncState.craftingOrderMode(menu);
+        var widget = (LongNumberEntryWidgetBridge) amountToCraft;
+        widget.appliedenhancements$setInputMode(mode);
+        original.call();
+        if (!mode.isEnabled()) return;
         var bridge = (ExactCraftingMenuBridge) menu;
         if (amountInitialized && bridge.appliedenhancements$getInitialExactAmount() != null) {
             widget.appliedenhancements$setExactValue(bridge.appliedenhancements$getInitialExactAmount());
@@ -35,10 +35,16 @@ public abstract class CraftAmountScreenMixin {
     // Wrap optional mods' legacy long-valued HEAD hooks as well as the original method.
     @WrapMethod(method = "confirm")
     private void appliedenhancements$confirmExact(Operation<Void> original) {
-        if (!ServerConfigSyncState.isLongRangeCraftingEnabled()) { original.call(); return; }
-        ((LongNumberEntryWidgetBridge) amountToCraft).appliedenhancements$getExactValue().ifPresent(amount ->
-            NetworkHandler.sendToServer(new ExactCraftingAmountPayload(
-                ((CraftAmountScreen) (Object) this).getMenu().containerId, amount.toString(),
-                amountToCraft.startsWithEquals(), CraftAmountScreen.hasShiftDown())));
+        var menu = ((CraftAmountScreen) (Object) this).getMenu();
+        if (!ServerConfigSyncState.craftingOrderMode(menu).isEnabled()) { original.call(); return; }
+        var amount = ((LongNumberEntryWidgetBridge) amountToCraft).appliedenhancements$getExactValue();
+        if (amount.isEmpty()) return;
+        if (amount.get().compareTo(java.math.BigInteger.valueOf(Integer.MAX_VALUE)) <= 0) {
+            original.call();
+            return;
+        }
+        NetworkHandler.sendToServer(new ExactCraftingAmountPayload(
+                ((CraftAmountScreen) (Object) this).getMenu().containerId, amount.get().toString(),
+                amountToCraft.startsWithEquals(), CraftAmountScreen.hasShiftDown()));
     }
 }

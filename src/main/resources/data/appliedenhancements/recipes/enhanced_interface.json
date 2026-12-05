@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "FCF",
+    "PDP",
+    "FCF"
+  ],
+  "key": {
+    "F": { "item": "ae2:fluix_crystal" },
+    "C": { "item": "ae2:capacity_card" },
+    "P": { "item": "ae2:engineering_processor" },
+    "D": { "item": "ae2:interface" }
+  },
+  "result": { "item": "appliedenhancements:enhanced_interface", "count": 1 }
+}

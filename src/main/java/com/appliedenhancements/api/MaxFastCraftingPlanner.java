@@ -10,8 +10,9 @@ import appeng.crafting.inv.CraftingSimulationState;
  *
  * <p>New integrations should use {@link AelisCraftingPlanner}. This facade delegates
  * to its original factories without a raw crafting-service index. It preserves the
- * old callback/result types and ignores the automatic-planner enable flag. Instances
- * remain confined to one crafting calculation and are not thread-safe.</p>
+ * old callback/result types and returns the same {@code integration_disabled}
+ * fallback when AELIS is off. Instances remain confined to one
+ * crafting calculation and are not thread-safe.</p>
  *
  * @deprecated Use {@link AelisCraftingPlanner} and the current cycle-plan integration API.
  */

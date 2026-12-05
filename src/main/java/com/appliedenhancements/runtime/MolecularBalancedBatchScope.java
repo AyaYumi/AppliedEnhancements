@@ -7,6 +7,7 @@ import java.util.List;
 import appeng.api.stacks.KeyCounter;
 
 import com.appliedenhancements.api.MolecularBalancedBatchProvider;
+import com.appliedenhancements.config.PlannerIntegration;
 import org.jetbrains.annotations.ApiStatus;
 
 /**
@@ -23,6 +24,7 @@ public final class MolecularBalancedBatchScope implements AutoCloseable {
     }
 
     public void beginIfNeeded(Object provider, KeyCounter[] firstInputs) {
+        if (!PlannerIntegration.enabled() && AelisCycleDispatchScope.currentRuntime() == null) return;
         if (closed) {
             throw new IllegalStateException("Batch scope is already closed");
         }

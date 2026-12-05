@@ -1,6 +1,10 @@
 package com.appliedenhancements.mixin;
 
 import appeng.api.crafting.IPatternDetails;
+import appeng.api.networking.crafting.ICraftingPlan;
+import com.appliedenhancements.runtime.AelisJobBatchDispatch;
+import com.appliedenhancements.config.PlannerIntegration;
+import com.llamalad7.mixinextras.sugar.Local;
 import appeng.api.stacks.AEKeyType;
 import appeng.crafting.execution.ElapsedTimeTracker;
 import appeng.crafting.execution.ExecutingCraftingJob;
@@ -15,7 +19,6 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import com.appliedenhancements.runtime.CraftingPlannerIntervention;
 
 /** Rebuilds AE2's progress projection without allowing pattern-output products to wrap. */
 @Mixin(value = ExecutingCraftingJob.class, remap = false)
@@ -35,8 +38,9 @@ abstract class ExecutingCraftingJobLongSafetyMixin {
     @Inject(
             method = "<init>(Lappeng/api/networking/crafting/ICraftingPlan;Lappeng/crafting/execution/ExecutingCraftingJob$CraftingDifferenceListener;Lappeng/crafting/CraftingLink;Ljava/lang/Integer;)V",
             at = @At("RETURN"))
-    private void appliedenhancements$rebuildSaturatedProgress(CallbackInfo callback) {
-        if (!CraftingPlannerIntervention.enabled()) return;
+    private void appliedenhancements$rebuildSaturatedProgress(CallbackInfo callback,
+            @Local(argsOnly = true) ICraftingPlan plan) {
+        if (!PlannerIntegration.enabled() && !AelisJobBatchDispatch.planned(plan)) return;
         var exactByType = new IdentityHashMap<AEKeyType, BigInteger>();
         for (var entry : waitingFor.list) {
             merge(exactByType, entry.getKey().getType(),

@@ -15,7 +15,6 @@ import com.appliedenhancements.api.AelisCycleExecutionPlan;
 import com.appliedenhancements.api.AelisCycleExecutionApi;
 import com.appliedenhancements.api.AelisCycleSeedPolicy;
 import com.github.appliedenhancements.crafting.aelis.AelisCyclicCraftingAmounts;
-import com.appliedenhancements.runtime.CraftingPlannerIntervention;
 import com.github.appliedenhancements.integration.ae2.AelisCyclicCraftAmountsCarrier;
 import com.github.appliedenhancements.integration.ae2.AelisCyclicCraftingTracker;
 import com.github.appliedenhancements.integration.ae2.AelisCycleExecutionPlanCarrier;
@@ -53,7 +52,7 @@ public abstract class CraftingSimulationStateCyclicCraftingMixin
 
     @Inject(method = "ignore", at = @At("HEAD"))
     private void appliedenhancements$rememberIgnoredStock(AEKey key, CallbackInfo callback) {
-        if (!CraftingPlannerIntervention.enabled()) return;
+        if (!com.appliedenhancements.config.PlannerIntegration.planningEnabled()) return;
         long available = ((CraftingSimulationState) (Object) this).extract(key, Long.MAX_VALUE, Actionable.SIMULATE);
         appliedenhancements$ignoredSeeds.put(key, available);
     }
@@ -61,9 +60,8 @@ public abstract class CraftingSimulationStateCyclicCraftingMixin
     @Inject(method = "addCrafting", at = @At("HEAD"))
     private void appliedenhancements$recordNativeCrafting(IPatternDetails details, long count,
             CallbackInfo callback) {
-        if (CraftingPlannerIntervention.enabled()) {
-            appliedenhancements$recordBigIntegerCrafting(details, count);
-        }
+        if (!com.appliedenhancements.config.PlannerIntegration.planningEnabled()) return;
+        appliedenhancements$recordBigIntegerCrafting(details, count);
     }
 
     @Unique
@@ -262,11 +260,10 @@ public abstract class CraftingSimulationStateCyclicCraftingMixin
     @WrapMethod(method = "applyDiff")
     private void appliedenhancements$transferExactCraftingOnce(
             CraftingSimulationState parent, Operation<Void> original) {
-        if (!CraftingPlannerIntervention.enabledFor(this)) {
+        if (!com.appliedenhancements.config.PlannerIntegration.planningEnabled()) {
             original.call(parent);
             return;
         }
-        try (var scope = CraftingPlannerIntervention.openExplicit()) {
         var parentTracker = (AelisBigIntegerCraftingTracker) parent;
         parentTracker.appliedenhancements$beginProjectedCraftingTransfer();
         try {
@@ -284,14 +281,13 @@ public abstract class CraftingSimulationStateCyclicCraftingMixin
         if (appliedenhancements$apiPath == AelisCalculationPath.AELIS) {
             ((AelisCalculationPathCarrier) parent).molecularmanipulator$setCalculationPath(AelisCalculationPath.AELIS);
         }
-        }
     }
 
     @WrapOperation(method = "applyDiff", at = @At(value = "INVOKE",
             target = "Lappeng/crafting/inv/CraftingSimulationState;addCrafting(Lappeng/api/crafting/IPatternDetails;J)V"))
     private void appliedenhancements$projectMergedPatternCount(CraftingSimulationState parent,
             IPatternDetails pattern, long count, Operation<Void> original) {
-        if (!CraftingPlannerIntervention.enabled()) {
+        if (!com.appliedenhancements.config.PlannerIntegration.planningEnabled()) {
             original.call(parent, pattern, count);
             return;
         }
@@ -310,7 +306,8 @@ public abstract class CraftingSimulationStateCyclicCraftingMixin
     @Inject(method = "applyDiff", at = @At("RETURN"))
     private void appliedenhancements$mergeCyclicCraftingIntoParent(
             CraftingSimulationState parent, CallbackInfo callback) {
-        if (!CraftingPlannerIntervention.enabled()) return;
+        if (!com.appliedenhancements.config.PlannerIntegration.planningEnabled()) return;
+        if (appliedenhancements$bigIntegerCyclicCraftAmounts.isEmpty() && appliedenhancements$cycleExecutionSteps.isEmpty()) return;
         ((AelisCyclicCraftingTracker) parent)
                 .appliedenhancements$mergeBigIntegerCyclicCraftAmounts(
                         appliedenhancements$getBigIntegerCyclicCraftAmounts());
@@ -325,7 +322,7 @@ public abstract class CraftingSimulationStateCyclicCraftingMixin
             CraftingCalculation calculation,
             long calculatedAmount,
             CallbackInfoReturnable<CraftingPlan> callback) {
-        if (!CraftingPlannerIntervention.enabledFor(state)) return;
+        if (!com.appliedenhancements.config.PlannerIntegration.planningEnabled()) return;
         var tracker = (AelisCyclicCraftingTracker) state;
         if (tracker.appliedenhancements$getCycleExecutionPlan() != null
                 || ((AelisCalculationPathCarrier) state).molecularmanipulator$getCalculationPath() == AelisCalculationPath.AELIS) {

@@ -6,6 +6,7 @@ import appeng.api.stacks.GenericStack;
 import appeng.api.stacks.KeyCounter;
 import com.appliedenhancements.api.AelisCycleExecutionPlan;
 import com.appliedenhancements.api.AelisCycleSeedPolicy;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.SmartDoublingPatternAccess;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -24,6 +25,7 @@ public final class AelisLegacyCycleRecovery {
 
     public static Recovery prove(Map<IPatternDetails, Long> remaining, KeyCounter inventory,
             GenericStack output, AelisCycleSeedPolicy policy) {
+        if (!PlannerIntegration.planningEnabled()) return null;
         if (remaining.keySet().stream().noneMatch(pattern -> SmartDoublingPatternAccess.resolve(pattern) != null)
                 || output == null || output.amount() <= 0) return null;
         var normalized = new LinkedHashMap<IPatternDetails, Long>();
@@ -83,7 +85,7 @@ public final class AelisLegacyCycleRecovery {
                             step.firings().longValueExact(), inputs, step.selfReplenishingInputs()));
                 }
                 var seeds = new LinkedHashMap<AEKey, Long>();
-                for (var entry : plan.requiredAvailable().entrySet()) {
+                for (var entry : plan.minimumSeeds().entrySet()) {
                     if (protectedKeys.contains(entry.getKey())) seeds.put(entry.getKey(), entry.getValue().longValueExact());
                 }
                 var additions = policy == AelisCycleSeedPolicy.PRESERVE_MINIMUM

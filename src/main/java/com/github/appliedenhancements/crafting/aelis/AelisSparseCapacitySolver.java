@@ -275,6 +275,10 @@ final class AelisSparseCapacitySolver {
             simulatedMissing = simulatedMissing.clone();
         }
 
+        int candidateCount() { return candidateAllocations.length; }
+
+        long allocation(int candidate) { return candidateAllocations[candidate]; }
+
         @Override
         public long[] candidateAllocations() {
             return candidateAllocations.clone();

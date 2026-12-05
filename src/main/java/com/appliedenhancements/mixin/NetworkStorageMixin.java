@@ -12,6 +12,7 @@ import com.appliedenhancements.storage.MountedInfiniteStorage;
 import com.appliedenhancements.storage.InfiniteStorageSupport;
 import com.appliedenhancements.runtime.ManualCraftingInventoryLock;
 import com.appliedenhancements.Config;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.Mixin;
@@ -73,7 +74,7 @@ public abstract class NetworkStorageMixin implements InfiniteStorageNetworkAcces
             target = "Lappeng/api/storage/MEStorage;extract(Lappeng/api/stacks/AEKey;JLappeng/api/config/Actionable;Lappeng/api/networking/security/IActionSource;)J"))
     private long appliedenhancements$extractInfiniteCell(MEStorage storage, AEKey key, long amount,
             Actionable mode, IActionSource source, Operation<Long> original) {
-        if (amount > 0 && Config.ENABLE_INFINITE_STORAGE_LIMIT_BYPASS.get()
+        if (amount > 0 && PlannerIntegration.planningEnabled() && Config.ENABLE_INFINITE_STORAGE_LIMIT_BYPASS.get()
                 && !InfiniteStorageSupport.isPhysicalExtract()
                 && appliedenhancements$infiniteStorageState().isInfinite(storage)) {
             // A successful probe proves the configured key is accessible through this wrapper.
@@ -99,7 +100,7 @@ public abstract class NetworkStorageMixin implements InfiniteStorageNetworkAcces
             MEStorage storage,
             KeyCounter output,
             Operation<Void> original) {
-        if (!Config.ENABLE_INFINITE_STORAGE_LIMIT_BYPASS.get()) {
+        if (!PlannerIntegration.planningEnabled() || !Config.ENABLE_INFINITE_STORAGE_LIMIT_BYPASS.get()) {
             original.call(storage, output);
             return;
         }

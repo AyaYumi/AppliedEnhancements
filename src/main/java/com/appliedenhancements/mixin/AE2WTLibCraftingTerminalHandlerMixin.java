@@ -18,7 +18,7 @@ public abstract class AE2WTLibCraftingTerminalHandlerMixin {
     @Inject(method = "getAccessibleAmount", at = @At("RETURN"), cancellable = true)
     private void appliedenhancements$saturateAccessibleAmount(ItemStack stack,
             CallbackInfoReturnable<Long> callback) {
-        if (callback.getReturnValue() < 0) {
+        if (com.appliedenhancements.config.PlannerIntegration.enabled() && callback.getReturnValue() < 0) {
             callback.setReturnValue(Long.MAX_VALUE);
         }
     }

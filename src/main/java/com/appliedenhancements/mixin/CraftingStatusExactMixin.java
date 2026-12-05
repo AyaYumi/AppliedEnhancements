@@ -30,7 +30,7 @@ public abstract class CraftingStatusExactMixin {
     @Inject(method = "create", at = @At("RETURN"))
     private static void appliedenhancements$attachPending(IncrementalUpdateHelper changes, CraftingCpuLogic logic,
             CallbackInfoReturnable<CraftingStatus> ci) {
-        if (!(logic instanceof AelisExactCraftingCpu exact)) return;
+        if (!(logic instanceof AelisExactCraftingCpu exact) || exact.aelis$getRemainingOutput() == null) return;
         var amounts = exact.aelis$getPendingOutputs();
         var bySerial = new HashMap<Long, BigInteger>();
         var activeBySerial = new HashMap<Long, BigInteger>();

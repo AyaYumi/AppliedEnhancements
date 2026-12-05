@@ -43,6 +43,10 @@ public abstract class CraftingStatusEntryExactMixin implements ExactCraftingStat
     }
     @Inject(method = "compareTo(Lappeng/menu/me/crafting/CraftingStatusEntry;)I", at = @At("HEAD"), cancellable = true)
     private void appliedenhancements$sortExact(CraftingStatusEntry other, CallbackInfoReturnable<Integer> ci) {
+        var otherExact = (ExactCraftingStatusEntry) other;
+        if (appliedenhancements$pending == null && appliedenhancements$active == null && appliedenhancements$stored == null
+                && otherExact.appliedenhancements$getPending() == null && otherExact.appliedenhancements$getActive() == null
+                && otherExact.appliedenhancements$getStored() == null) return;
         var self = (CraftingStatusEntry) (Object) this;
         var left = ExactCraftingStatus.pending(self).add(ExactCraftingStatus.active(self));
         var right = ExactCraftingStatus.pending(other).add(ExactCraftingStatus.active(other));

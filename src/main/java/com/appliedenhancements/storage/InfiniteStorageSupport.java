@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -42,6 +43,17 @@ public final class InfiniteStorageSupport {
         return Boolean.TRUE.equals(PHYSICAL_EXTRACT.get());
     }
 
+    /** Finds sentinel entries once for both infinite-cell detection and finite-stock reconciliation. */
+    public static void capturePlanningSnapshot(KeyCounter list, MEStorage storage,
+            IActionSource source, Set<AEKey> infiniteKeys) {
+        if (!Config.ENABLE_INFINITE_STORAGE_LIMIT_BYPASS.get()) return;
+        var sentinels = collectSentinels(list);
+        if (!sentinels.isEmpty()) {
+            infiniteKeys.addAll(snapshot(storage, source, sentinels));
+        }
+        reconcileSentinels(list, storage, source, infiniteKeys, sentinels);
+    }
+
     /** Rechecks sentinel-only entries against source-aware, finite storage amounts. */
     public static void reconcilePlanningSnapshot(KeyCounter list, MEStorage storage,
             IActionSource source, Set<AEKey> infiniteKeys) {
@@ -52,18 +64,27 @@ public final class InfiniteStorageSupport {
     static void reconcilePlanningSnapshot(KeyCounter list, MEStorage storage,
             IActionSource source, Set<AEKey> infiniteKeys, boolean enabled) {
         if (!enabled) return;
-        var unmarkedSentinels = new ArrayList<AEKey>();
+        reconcileSentinels(list, storage, source, infiniteKeys, collectSentinels(list));
+    }
+
+    private static List<AEKey> collectSentinels(KeyCounter list) {
+        var sentinels = new ArrayList<AEKey>();
         for (var entry : list) {
-            if (entry.getLongValue() == Long.MAX_VALUE
-                    && !infiniteKeys.contains(entry.getKey())) {
-                unmarkedSentinels.add(entry.getKey());
+            if (entry.getLongValue() == Long.MAX_VALUE) {
+                sentinels.add(entry.getKey());
             }
         }
+        return sentinels;
+    }
+
+    private static void reconcileSentinels(KeyCounter list, MEStorage storage,
+            IActionSource source, Set<AEKey> infiniteKeys, List<AEKey> sentinels) {
         IActionSource effectiveSource = source == null ? IActionSource.empty() : source;
         Boolean previous = PHYSICAL_EXTRACT.get();
         PHYSICAL_EXTRACT.set(true);
         try {
-            for (AEKey key : unmarkedSentinels) {
+            for (AEKey key : sentinels) {
+                if (infiniteKeys.contains(key)) continue;
                 list.set(key, Math.max(0L, storage.extract(
                         key, Long.MAX_VALUE, Actionable.SIMULATE, effectiveSource)));
             }

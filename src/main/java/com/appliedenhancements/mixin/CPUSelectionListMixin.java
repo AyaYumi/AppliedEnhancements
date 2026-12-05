@@ -3,6 +3,7 @@ package com.appliedenhancements.mixin;
 import appeng.client.gui.widgets.CPUSelectionList;
 import appeng.core.localization.Tooltips;
 import com.appliedenhancements.constants.InfiniteConstants;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.network.chat.Component;
@@ -22,7 +23,7 @@ public abstract class CPUSelectionListMixin {
     private MutableComponent appliedenhancements$tooltipInfiniteParallelism(
             long value,
             Operation<MutableComponent> original) {
-        return value == InfiniteConstants.INFINITE_PARALLELISM
+        return PlannerIntegration.enabled() && value == InfiniteConstants.INFINITE_PARALLELISM
                 ? appliedenhancements$infiniteTooltipValue()
                 : original.call(value);
     }
@@ -32,7 +33,7 @@ public abstract class CPUSelectionListMixin {
     private MutableComponent appliedenhancements$tooltipInfiniteStorage(
             long value,
             Operation<MutableComponent> original) {
-        return value == InfiniteConstants.INFINITE_STORAGE
+        return PlannerIntegration.enabled() && value == InfiniteConstants.INFINITE_STORAGE
                 ? appliedenhancements$infiniteTooltipValue()
                 : original.call(value);
     }

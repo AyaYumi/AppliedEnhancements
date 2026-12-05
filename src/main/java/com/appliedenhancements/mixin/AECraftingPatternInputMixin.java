@@ -4,6 +4,7 @@ import appeng.api.stacks.AEKey;
 import com.appliedenhancements.Config;
 import com.appliedenhancements.cache.PatternValidityCache;
 import com.appliedenhancements.cache.RemainingKeyCache;
+import com.appliedenhancements.config.PlannerIntegration;
 import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -32,7 +33,7 @@ public abstract class AECraftingPatternInputMixin {
     @Inject(method = "isValid", at = @At("HEAD"), cancellable = true)
     private void appliedenhancements$reuseValidity(AEKey input, Level level,
             CallbackInfoReturnable<Boolean> callback) {
-        if (!Config.ENABLE_PATTERN_CACHING.get()) {
+        if (!PlannerIntegration.planningEnabled() || !Config.ENABLE_PATTERN_CACHING.get()) {
             appliedenhancements$clearCaches();
             return;
         }
@@ -55,7 +56,7 @@ public abstract class AECraftingPatternInputMixin {
     @Inject(method = "isValid", at = @At("RETURN"))
     private void appliedenhancements$cacheValidity(AEKey input, Level level,
             CallbackInfoReturnable<Boolean> callback) {
-        if (!Config.ENABLE_PATTERN_CACHING.get()) {
+        if (!PlannerIntegration.planningEnabled() || !Config.ENABLE_PATTERN_CACHING.get()) {
             return;
         }
         var next = new PatternValidityCache(input, level, callback.getReturnValue());
@@ -82,7 +83,7 @@ public abstract class AECraftingPatternInputMixin {
     @Inject(method = "getRemainingKey", at = @At("HEAD"), cancellable = true)
     private void appliedenhancements$reuseRemainingKey(AEKey template,
             CallbackInfoReturnable<AEKey> callback) {
-        if (!Config.ENABLE_PATTERN_CACHING.get()) {
+        if (!PlannerIntegration.planningEnabled() || !Config.ENABLE_PATTERN_CACHING.get()) {
             appliedenhancements$clearCaches();
             return;
         }
@@ -104,7 +105,7 @@ public abstract class AECraftingPatternInputMixin {
     @Inject(method = "getRemainingKey", at = @At("RETURN"))
     private void appliedenhancements$cacheRemainingKey(AEKey template,
             CallbackInfoReturnable<AEKey> callback) {
-        if (!Config.ENABLE_PATTERN_CACHING.get()) {
+        if (!PlannerIntegration.planningEnabled() || !Config.ENABLE_PATTERN_CACHING.get()) {
             return;
         }
         var next = new RemainingKeyCache(template, callback.getReturnValue());

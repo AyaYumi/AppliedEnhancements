@@ -49,7 +49,8 @@ public abstract class ExternalStorageFacadeItemHandlerMixin {
     private static int appliedenhancements$recheckExtractionType(IItemHandler handler, int slot,
             int amount, boolean simulate, Operation<Integer> original, IItemHandler source,
             int sourceSlot, AEItemKey requested, int maxExtract, Actionable mode) {
-        if (!requested.matches(handler.getStackInSlot(slot))) return 0;
+        if ((Config.useStorageBusSlotIndex() || Config.useIoBusOptimization())
+                && !requested.matches(handler.getStackInSlot(slot))) return 0;
         return original.call(handler, slot, amount, simulate);
     }
 
@@ -87,7 +88,7 @@ public abstract class ExternalStorageFacadeItemHandlerMixin {
             int slot,
             CallbackInfoReturnable<GenericStack> cir) {
         var stack = cir.getReturnValue();
-        if (Config.ENABLE_IO_BUS_OPTIMIZATION.get()
+        if (Config.useIoBusOptimization()
                 && stack != null
                 && stack.what() instanceof AEItemKey itemKey) {
             appliedenhancements$lastObservedSlot = slot;
@@ -99,7 +100,7 @@ public abstract class ExternalStorageFacadeItemHandlerMixin {
 
     @Inject(method = "getAvailableStacks", at = @At("HEAD"))
     private void appliedenhancements$beginSlotIndexRebuild(KeyCounter output, CallbackInfo ci) {
-        if (Config.ENABLE_STORAGE_BUS_SLOT_INDEX.get()) {
+        if (Config.useStorageBusSlotIndex()) {
             appliedenhancements$getSlotIndex().beginRebuild();
         } else if (appliedenhancements$slotIndex != null) {
             appliedenhancements$slotIndex.abortRebuild();
@@ -140,10 +141,10 @@ public abstract class ExternalStorageFacadeItemHandlerMixin {
 
         int observedSlot = -1;
         int indexedExtracted = 0;
-        var candidates = Config.ENABLE_STORAGE_BUS_SLOT_INDEX.get()
+        var candidates = Config.useStorageBusSlotIndex()
                 && appliedenhancements$slotIndex != null
                 ? appliedenhancements$slotIndex.candidates(itemKey) : null;
-        if (Config.ENABLE_IO_BUS_OPTIMIZATION.get()
+        if (Config.useIoBusOptimization()
                 && itemKey.equals(appliedenhancements$lastObservedKey)) {
             observedSlot = appliedenhancements$lastObservedSlot;
             appliedenhancements$clearObservedSlot();
@@ -187,10 +188,10 @@ public abstract class ExternalStorageFacadeItemHandlerMixin {
 
     @Unique
     private boolean appliedenhancements$hasFastPath(AEItemKey itemKey) {
-        boolean observedSlotAvailable = Config.ENABLE_IO_BUS_OPTIMIZATION.get()
+        boolean observedSlotAvailable = Config.useIoBusOptimization()
                 && appliedenhancements$lastObservedSlot >= 0
                 && itemKey.equals(appliedenhancements$lastObservedKey);
-        boolean indexedSlotsAvailable = Config.ENABLE_STORAGE_BUS_SLOT_INDEX.get()
+        boolean indexedSlotsAvailable = Config.useStorageBusSlotIndex()
                 && appliedenhancements$slotIndex != null
                 && !appliedenhancements$slotIndex.candidates(itemKey).isEmpty();
         return observedSlotAvailable || indexedSlotsAvailable;

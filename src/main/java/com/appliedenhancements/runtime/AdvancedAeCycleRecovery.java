@@ -6,6 +6,7 @@ import appeng.api.stacks.GenericStack;
 import appeng.crafting.inv.ListCraftingInventory;
 import com.appliedenhancements.Config;
 import com.appliedenhancements.api.AelisCycleRuntimeController;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.github.appliedenhancements.crafting.aelis.AelisLegacyCycleRecovery;
 import java.lang.reflect.Field;
 import java.util.LinkedHashMap;
@@ -109,6 +110,7 @@ public final class AdvancedAeCycleRecovery {
     }
 
     public static AelisCycleRuntimeController recover(Object logic, ListCraftingInventory inventory) {
+        if (!PlannerIntegration.enabled()) return null;
         try {
             Object job = read(logic, "job");
             if (job == null || !((ListCraftingInventory) read(job, "waitingFor")).list.isEmpty()) return null;

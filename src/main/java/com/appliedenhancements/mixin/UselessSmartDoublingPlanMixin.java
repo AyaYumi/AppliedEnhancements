@@ -4,6 +4,8 @@ import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.crafting.ICraftingPlan;
 import appeng.api.networking.crafting.ICraftingProvider;
 import com.appliedenhancements.runtime.AelisCraftingPlanRewrite;
+import com.appliedenhancements.config.PlannerIntegration;
+import com.appliedenhancements.runtime.AelisJobBatchDispatch;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import java.util.function.Function;
@@ -19,6 +21,7 @@ public abstract class UselessSmartDoublingPlanMixin {
             ICraftingPlan plan,
             Function<IPatternDetails, Iterable<ICraftingProvider>> providers,
             Operation<ICraftingPlan> original) {
+        if (!PlannerIntegration.planningEnabled() && !AelisJobBatchDispatch.planned(plan)) return original.call(plan, providers);
         return AelisCraftingPlanRewrite.rewriteOrdinaryPatterns(
                 plan, ordinary -> original.call(ordinary, providers));
     }
@@ -26,6 +29,7 @@ public abstract class UselessSmartDoublingPlanMixin {
     private static ICraftingPlan appliedenhancements$preserveNativePlan(
             ICraftingPlan plan, Function<IPatternDetails, Iterable<ICraftingProvider>> providers,
             net.minecraft.world.level.Level level, Operation<ICraftingPlan> original) {
+        if (!PlannerIntegration.planningEnabled() && !AelisJobBatchDispatch.planned(plan)) return original.call(plan, providers, level);
         return AelisCraftingPlanRewrite.rewriteOrdinaryPatterns(
                 plan, ordinary -> original.call(ordinary, providers, level));
     }

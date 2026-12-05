@@ -2,6 +2,9 @@ package com.appliedenhancements.api;
 
 import appeng.api.networking.crafting.ICraftingCPU;
 import appeng.api.networking.crafting.ICraftingPlan;
+import appeng.api.networking.crafting.ICraftingProvider;
+import appeng.me.service.CraftingService;
+import appeng.me.cluster.implementations.CraftingCPUCluster;
 import appeng.api.crafting.IPatternDetails;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.GenericStack;
@@ -9,10 +12,13 @@ import appeng.api.stacks.KeyCounter;
 import appeng.crafting.CraftingPlan;
 import appeng.crafting.inv.CraftingSimulationState;
 import appeng.crafting.inv.ICraftingInventory;
+import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.AelisCycleDispatch;
+import com.appliedenhancements.runtime.AelisCycleDispatchScope;
 import com.appliedenhancements.runtime.AelisCycleExecutionNbt;
 import com.appliedenhancements.runtime.AelisCyclePatternNormalization;
 import com.appliedenhancements.runtime.AelisCyclePhaseAnalysis;
+import com.appliedenhancements.runtime.AelisJobBatchDispatch;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPath;
 import com.github.appliedenhancements.integration.ae2.AelisBigIntegerCraftAmountsCarrier;
 import com.github.appliedenhancements.integration.ae2.AelisBigIntegerCraftingTracker;
@@ -20,7 +26,10 @@ import com.github.appliedenhancements.integration.ae2.AelisCalculationPathCarrie
 import com.github.appliedenhancements.integration.ae2.AelisCycleExecutionPlanCarrier;
 import com.github.appliedenhancements.integration.ae2.AelisCyclicCraftAmountsCarrier;
 import com.github.appliedenhancements.integration.ae2.AelisCyclicCraftingTracker;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.function.Supplier;
 import java.util.Map;
 import java.math.BigInteger;
 import java.util.Objects;
@@ -34,12 +43,67 @@ public final class AelisCycleExecutionApi {
     private AelisCycleExecutionApi() {
     }
 
+    /** A scheduling scope closes without checked exceptions. @since 1.2.0 */
+    public interface DispatchScope extends AutoCloseable {
+        @Override void close();
+    }
+
+    /**
+     * Reads the CPU's actual current controller outside executeCrafting as well.
+     * Query again after job changes. The returned controller is shared with native
+     * persistence and return accounting, and must only be used on the host thread.
+     *
+     * @since 1.2.0
+     */
+    public static @Nullable AelisCycleRuntimeController getRuntime(ICraftingCPU cpu) {
+        if (cpu instanceof AelisCycleRuntimeAccess access) return access.aelis$getCycleRuntime();
+        return cpu instanceof CraftingCPUCluster cluster
+                && cluster.craftingLogic instanceof AelisCycleRuntimeAccess access
+                        ? access.aelis$getCycleRuntime() : null;
+    }
+
+    /**
+     * Binds a live controller supplier to one synchronous scheduling pass. Close
+     * scopes on the same thread in reverse opening order to restore the outer scope.
+     * A supplier returning null represents an ordinary job.
+     *
+     * @since 1.2.0
+     */
+    public static DispatchScope openDispatchScope(Supplier<AelisCycleRuntimeController> runtime) {
+        var scope = AelisCycleDispatchScope.open(Objects.requireNonNull(runtime, "runtime"));
+        return scope::close;
+    }
+
+    /** Returns the controller bound to the current scheduling pass. @since 1.2.0 */
+    public static @Nullable AelisCycleRuntimeController currentRuntime() {
+        return AelisCycleDispatchScope.currentRuntime();
+    }
+
+    /**
+     * Snapshots providers with AELIS cycle wrapping suspended, preserving provider
+     * identity. The caller must guard extraction and commit through the shared
+     * batch context. Other mods' provider views retain their own semantics.
+     *
+     * @since 1.2.0
+     */
+    public static List<ICraftingProvider> getUnwrappedProviders(CraftingService service, IPatternDetails pattern) {
+        Objects.requireNonNull(service, "service");
+        Objects.requireNonNull(pattern, "pattern");
+        try (var ignored = AelisCycleDispatchScope.open(() -> null)) {
+            var providers = new ArrayList<ICraftingProvider>();
+            service.getProviders(pattern).forEach(providers::add);
+            return List.copyOf(providers);
+        }
+    }
+
     /**
      * Returns the plan to submit and use when creating CPU tasks. Cyclic quantity
      * wrappers are normalized, and metadata is preserved. Ordinary plans are unchanged.
+     * Disabling new planning does not disable preparation of existing AELIS plans.
      * Reading {@link #getPlan} alone does not normalize the caller's task map.
      */
     public static ICraftingPlan preparePlan(ICraftingPlan plan) {
+        if (!PlannerIntegration.planningEnabled() && !AelisJobBatchDispatch.planned(plan)) return plan;
         Objects.requireNonNull(plan, "plan");
         return requiresCycleAwareCpu(plan) ? copyMetadata(plan, plan) : plan;
     }
@@ -75,7 +139,7 @@ public final class AelisCycleExecutionApi {
 
     /**
      * Counts complete current-step firings from already extracted inputs, without
-     * advancing the runtime. Non-current/ordinary work returns zero. Every protected
+     * advancing the runtime. Non-current or ordinary work returns zero. Every protected
      * input must imply the same positive count within the remaining step.
      * Steps without protected inputs require the caller's own actual dispatch count.
      */
@@ -113,11 +177,12 @@ public final class AelisCycleExecutionApi {
         return Optional.ofNullable(AelisCycleExecutionNbt.read(tag));
     }
 
+    /** Reads attached cycle metadata. With integration disabled no phase is inferred from AE2's tasks. */
     public static Optional<AelisCycleExecutionPlan> getPlan(ICraftingPlan plan) {
         Objects.requireNonNull(plan, "plan");
         if (plan instanceof AelisCycleExecutionPlanCarrier carrier) {
             var cycle = carrier.appliedenhancements$getCycleExecutionPlan();
-            if (cycle != null && cycle.phase() == null) {
+            if (cycle != null && cycle.phase() == null && PlannerIntegration.planningEnabled()) {
                 cycle = AelisCyclePhaseAnalysis.prepare(cycle,
                         AelisCyclePatternNormalization.normalize(plan.patternTimes(), cycle));
             }
@@ -138,9 +203,10 @@ public final class AelisCycleExecutionApi {
     /**
      * Attaches metadata after a successful {@link AelisCraftingPlanner#tryExecute} call.
      * Use the returned plan: custom plan implementations are wrapped without changing their data.
-     * The automatic planner configuration does not gate this API.
+     * When planner integration is disabled, the original plan is returned unchanged.
      */
     public static ICraftingPlan attachToPlan(CraftingSimulationState state, ICraftingPlan plan) {
+        if (!PlannerIntegration.planningEnabled()) return plan;
         Objects.requireNonNull(state, "state");
         if (!(state instanceof AelisCyclicCraftingTracker tracker)
                 || !(state instanceof AelisBigIntegerCraftingTracker)) return plan;
@@ -165,8 +231,10 @@ public final class AelisCycleExecutionApi {
     /**
      * Copies metadata when replacing a plan without changing its cyclic patterns or firing counts.
      * Use the returned plan, which can wrap a custom {@code target} implementation.
+     * When planning is disabled, only existing AELIS plan metadata is copied.
      */
     public static ICraftingPlan copyMetadata(ICraftingPlan source, ICraftingPlan target) {
+        if (!PlannerIntegration.planningEnabled() && !AelisJobBatchDispatch.planned(source)) return target;
         Objects.requireNonNull(source, "source");
         var cycle = getPlan(source).orElse(null);
         var amounts = source instanceof AelisCyclicCraftAmountsCarrier carrier

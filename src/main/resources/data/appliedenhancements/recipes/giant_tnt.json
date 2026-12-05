@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "TMT",
+    "MTM",
+    "TMT"
+  ],
+  "key": {
+    "T": { "item": "minecraft:tnt" },
+    "M": { "item": "ae2:tiny_tnt" }
+  },
+  "result": { "item": "appliedenhancements:giant_tnt", "count": 1 }
+}

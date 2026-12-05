@@ -11,6 +11,7 @@ import com.appliedenhancements.api.AelisCycleRuntimeController;
 import com.appliedenhancements.mixin.ExecutingCraftingJobCycleAccessor;
 import com.appliedenhancements.util.SaturatingLongMath;
 import java.lang.reflect.Field;
+import java.math.BigInteger;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -53,16 +54,34 @@ public final class AelisCycleRuntimePreparation {
     /** Native task progress is package-private in AE2, so read it without linking its type. */
     public static AelisCycleRuntimeController prepareNative(
             AelisCycleRuntimeController runtime, ExecutingCraftingJob job, Level level) {
-        if (runtime == null || runtime.plan().phase() != null || job == null) return runtime;
+        if (runtime == null || job == null) return runtime;
         try {
             var access = (ExecutingCraftingJobCycleAccessor) job;
-            return prepare(runtime, taskCounts(access.appliedenhancements$getTasks()),
-                    access.appliedenhancements$getWaitingFor().list, level);
+            var waiting = access.appliedenhancements$getWaitingFor().list;
+            if (runtime.plan().phase() != null) return reconcileNativeReturns(runtime, waiting);
+            return prepare(runtime, taskCounts(access.appliedenhancements$getTasks()), waiting, level);
         } catch (ReflectiveOperationException | RuntimeException unavailable) {
             com.appliedenhancements.runtime.AelisPlanningLog.warn(
                     "Could not inspect saved AE2 cycle phase; previous runtime retained", unavailable);
             return runtime;
         }
+    }
+
+    /** Older rejected pushes could resurrect AELIS entries that AE2 had already settled. */
+    static AelisCycleRuntimeController reconcileNativeReturns(
+            AelisCycleRuntimeController runtime, KeyCounter waiting) {
+        var state = runtime.snapshot();
+        Map<AEKey, BigInteger> corrected = null;
+        for (var entry : state.exactPendingOutputs().entrySet()) {
+            var outstanding = BigInteger.valueOf(waiting.get(entry.getKey()));
+            if (entry.getValue().compareTo(outstanding) <= 0) continue;
+            if (corrected == null) corrected = new LinkedHashMap<>(state.exactPendingOutputs());
+            if (outstanding.signum() > 0) corrected.put(entry.getKey(), outstanding);
+            else corrected.remove(entry.getKey());
+        }
+        if (corrected == null) return runtime;
+        return AelisCycleRuntimeController.withCyclePhase(runtime.plan(), new AelisCycleRuntimeController.State(
+                state.stepIndex(), state.exactRemainingCrafts(), corrected));
     }
 
     static Map<IPatternDetails, Long> taskCounts(Map<IPatternDetails, ?> tasks)

@@ -4,6 +4,7 @@ import appeng.api.crafting.IPatternDetails;
 import appeng.api.networking.crafting.ICraftingPlan;
 import appeng.crafting.CraftingPlan;
 import com.appliedenhancements.api.AelisCycleExecutionApi;
+import com.appliedenhancements.config.PlannerIntegration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.UnaryOperator;
@@ -15,6 +16,7 @@ public final class AelisCraftingPlanRewrite {
 
     public static ICraftingPlan rewriteOrdinaryPatterns(
             ICraftingPlan plan, UnaryOperator<ICraftingPlan> rewrite) {
+        if (!PlannerIntegration.planningEnabled() && !AelisJobBatchDispatch.planned(plan)) return plan;
         try { return rewriteKnownPatterns(plan, rewrite); }
         catch (RuntimeException | LinkageError unavailable) { return plan; }
     }

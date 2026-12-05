@@ -28,7 +28,8 @@ public abstract class Ae2CraftingTreeWidgetMixin {
     private CompletableFuture<?> appliedenhancements$attachExactTotals(Supplier<?> build,
             Operation<CompletableFuture<?>> original, AEBaseScreen<?> screen, @Coerce Object data,
             List<CraftingPlanSummaryEntry> entries, boolean missingOnly) {
-        if (screen.getMenu() instanceof AelisCalculationPathMenuBridge bridge) {
+        if (screen.getMenu() instanceof AelisCalculationPathMenuBridge bridge
+                && bridge.molecularmanipulator$getCalculationPath().isAelisAttempt()) {
             ExactCraftingTree.attach(data, bridge.appliedenhancements$getBigIntegerCraftAmounts(),
                     bridge.appliedenhancements$getBigIntegerMissingAmounts(),
                     bridge.appliedenhancements$getBigIntegerStoredAmounts(), bridge.appliedenhancements$getBigIntegerFinalAmount());
