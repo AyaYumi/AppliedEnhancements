@@ -1,6 +1,6 @@
 # Configuration / 配置参考
 
-Applied Enhancements **1.2.0** for Minecraft **1.21.1 / NeoForge** reads its
+Applied Enhancements **1.2.1** for Minecraft **1.21.1 / NeoForge** reads its
 settings from `config/appliedenhancements-common.toml` in each instance.
 
 [中文说明](#中文) · [English API guide](docs/API_INTEGRATION.md) · [中文接口文档](docs/API_INTEGRATION_ZH.md)

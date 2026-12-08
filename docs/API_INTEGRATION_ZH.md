@@ -4,7 +4,7 @@
 
 [大整数 CPU 执行](#大整数-cpu-执行) · [共享投料事务](#共享投料事务)
 
-适用于 Minecraft `1.21.1` 的 Applied Enhancements `1.2.0` 默认使用 AE2 `19.2.18`，声明 `[19.2.17,)` 依赖范围，
+适用于 Minecraft `1.21.1` 的 Applied Enhancements `1.2.1` 默认使用 AE2 `19.2.18`，声明 `[19.2.17,)` 依赖范围，
 公开 API 使用 AE2 类型。CPU 显示用的内部钩子属于独立的兼容代码，更新依赖后请实际运行验证。
 
 本文面向 NeoForge 模组作者，涵盖依赖声明、公开 API、注册以及客户端和服务端接入。
@@ -46,7 +46,7 @@ AELIS 默认关闭。按需要选择开启方式。
 | Java | `21` | 编译与运行目标 |
 | NeoForge | `21.1.248` | 开发运行环境，声明范围 `[21.1.220,)` |
 | Applied Energistics 2 | `19.2.18` | 声明范围 `[19.2.17,)`。公共接口直接引用 AE2 类型 |
-| Applied Enhancements | `1.2.0` | 本文档对应版本 |
+| Applied Enhancements | `1.2.1` | 本文档对应版本 |
 
 通过常规合成服务提交 BigInteger 计划，并检查 CPU 的提交结果。提交前没有统一的 CPU 能力检查。AE2 的标准 `long` 字段用于兼容，数量可能被限制在 `Long.MAX_VALUE`。旧的 `isPreviewOnly` 标记只表示发生了这种截顶，不会强制变成模拟计划，也不会改写 CPU 的提交结果。未经适配的 CPU 即使接受了订单，也不保证能按精确数量执行。服务端用 `AelisExactCraftingPlanApi.read(plan)` 获取精确数量。替换计划时，用 `AelisCycleExecutionApi.copyMetadata` 保留这些数量。
 
@@ -101,10 +101,10 @@ dependencies {
     compileOnly "org.appliedenergistics:appliedenergistics2:19.2.18"
 
     // 仅用于编译，不要把 Applied Enhancements 打入自己的 JAR。
-    compileOnly files("libs/appliedenhancements-1.2.0.jar")
+    compileOnly files("libs/appliedenhancements-1.2.1.jar")
 
     // 只有需要在开发运行环境中联调时才添加。
-    runtimeOnly files("libs/appliedenhancements-1.2.0.jar")
+    runtimeOnly files("libs/appliedenhancements-1.2.1.jar")
 }
 ```
 

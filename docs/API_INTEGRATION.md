@@ -4,7 +4,7 @@
 
 [Exact CPU execution](#exact-cpu-execution) · [Shared batch execution](#shared-batch-execution)
 
-Applied Enhancements `1.2.0` for Minecraft `1.21.1` builds against AE2 `19.2.18` and retains
+Applied Enhancements `1.2.1` for Minecraft `1.21.1` builds against AE2 `19.2.18` and retains
 the `[19.2.17,)` dependency range. Public API
 signatures use AE2 types. The internal hooks for CPU displays are separate compatibility code. Verify them in a running game after changing dependencies.
 
@@ -47,7 +47,7 @@ The rest of this guide assumes **AELIS is enabled** unless noted. The configurat
 | Java | `21` | Compilation and runtime target |
 | NeoForge | `21.1.248` | Development runtime. Declared range `[21.1.220,)` |
 | Applied Energistics 2 | `19.2.18` | Declared range `[19.2.17,)`. Public signatures directly reference AE2 types |
-| Applied Enhancements | `1.2.0` | Version covered by this guide |
+| Applied Enhancements | `1.2.1` | Version covered by this guide |
 
 Submit a BigInteger plan through the usual crafting service and check the CPU's submission result. There is no universal CPU capability check before submission. AE2's standard `long` fields carry compatibility values and can be capped at `Long.MAX_VALUE`. The legacy `isPreviewOnly` marker only signals this saturation. It leaves `simulation()` and the CPU's submission result unchanged. A successful submission to an unadapted CPU does not establish that the CPU can execute the exact quantities. Read those quantities on the server with `AelisExactCraftingPlanApi.read(plan)` and preserve them with `AelisCycleExecutionApi.copyMetadata` if you replace the plan.
 
@@ -103,10 +103,10 @@ dependencies {
     compileOnly "org.appliedenergistics:appliedenergistics2:19.2.18"
 
     // Compile against the API without embedding this mod in your own JAR.
-    compileOnly files("libs/appliedenhancements-1.2.0.jar")
+    compileOnly files("libs/appliedenhancements-1.2.1.jar")
 
     // Add this only when the development run needs the integration at runtime.
-    runtimeOnly files("libs/appliedenhancements-1.2.0.jar")
+    runtimeOnly files("libs/appliedenhancements-1.2.1.jar")
 }
 ```
 
