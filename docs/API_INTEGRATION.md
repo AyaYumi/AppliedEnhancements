@@ -4,7 +4,7 @@
 
 [Exact CPU execution](#exact-cpu-execution) · [Shared batch execution](#shared-batch-execution)
 
-Applied Enhancements `1.2.0-forge` for Minecraft `1.20.1` builds against AE2 `15.4.10` and retains
+Applied Enhancements `1.2.1-forge` for Minecraft `1.20.1` builds against AE2 `15.4.10` and retains
 the `[15.4.10,16)` dependency range. Public API
 signatures use AE2 types. The internal hooks for CPU displays are separate compatibility code. Verify them in a running game after changing dependencies.
 
@@ -47,7 +47,7 @@ The rest of this guide assumes **AELIS is enabled** unless noted. The configurat
 | Java | `17` | Compilation and runtime target |
 | Forge | `47.4.20` | Development runtime. Declared range `[47.4.10,)` |
 | Applied Energistics 2 | `15.4.10` | Declared range `[15.4.10,16)`. Public signatures directly reference AE2 types |
-| Applied Enhancements | `1.2.0-forge` | Version covered by this guide |
+| Applied Enhancements | `1.2.1-forge` | Version covered by this guide |
 
 Submit a BigInteger plan through the usual crafting service and check the CPU's submission result. There is no universal CPU capability check before submission. AE2's standard `long` fields carry compatibility values and can be capped at `Long.MAX_VALUE`. The legacy `isPreviewOnly` marker only signals this saturation. It leaves `simulation()` and the CPU's submission result unchanged. A successful submission to an unadapted CPU does not establish that the CPU can execute the exact quantities. Read those quantities on the server with `AelisExactCraftingPlanApi.read(plan)` and preserve them with `AelisCycleExecutionApi.copyMetadata` if you replace the plan.
 
@@ -118,10 +118,10 @@ dependencies {
     compileOnly fg.deobf('maven.modrinth:ae2:15.4.10')
 
     // Compile against the API without embedding this mod in your own JAR.
-    compileOnly fg.deobf('com.appliedenhancements:appliedenhancements:1.2.0-forge')
+    compileOnly fg.deobf('com.appliedenhancements:appliedenhancements:1.2.1-forge')
 
     // Add this only when the development run needs the integration at runtime.
-    runtimeOnly fg.deobf('com.appliedenhancements:appliedenhancements:1.2.0-forge')
+    runtimeOnly fg.deobf('com.appliedenhancements:appliedenhancements:1.2.1-forge')
 }
 ```
 

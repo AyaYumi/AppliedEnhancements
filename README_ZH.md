@@ -2,7 +2,7 @@
 
 [English](README.md) · [接口文档](docs/API_INTEGRATION_ZH.md) · [配置参考](CONFIGURATION.md#中文)
 
-Applied Enhancements **1.2.0-forge** 为 Minecraft **1.20.1 / Forge** 上的 AE2
+Applied Enhancements **1.2.1-forge** 为 Minecraft **1.20.1 / Forge** 上的 AE2
 增加合成、存储和样板终端工具。你可以提交更大数量的订单，处理配方之间相互依赖的循环合成，
 并在开工前查看材料从哪里来、还缺多少。
 

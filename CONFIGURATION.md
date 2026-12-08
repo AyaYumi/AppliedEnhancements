@@ -1,6 +1,6 @@
 # Configuration / 配置参考
 
-Applied Enhancements **1.2.0-forge** for Minecraft **1.20.1 / Forge** reads its
+Applied Enhancements **1.2.1-forge** for Minecraft **1.20.1 / Forge** reads its
 settings from `config/appliedenhancements-common.toml` in each instance.
 
 [中文说明](#中文) · [English API guide](docs/API_INTEGRATION.md) · [中文接口文档](docs/API_INTEGRATION_ZH.md)

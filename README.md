@@ -6,7 +6,7 @@
 
 [中文](README_ZH.md) · [API documentation](docs/API_INTEGRATION.md) · [Configuration](CONFIGURATION.md)
 
-Applied Enhancements **1.2.0-forge** adds crafting, storage and pattern-terminal tools
+Applied Enhancements **1.2.1-forge** adds crafting, storage and pattern-terminal tools
 to AE2 on Minecraft **1.20.1 / Forge**. It helps you plan large orders, craft
 recipes that depend on their own outputs, and inspect materials before starting
 a job.
