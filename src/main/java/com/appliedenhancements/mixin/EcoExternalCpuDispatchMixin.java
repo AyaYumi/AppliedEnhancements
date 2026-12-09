@@ -11,15 +11,14 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Job-only fast path in NeoECOAE 21.3, shared by native and AdvancedAE CPU logic. */
 @Pseudo
 @Mixin(targets = "cn.dancingsnow.neoecoae.grid.crafting.execution.external.ECOExternalCpuFastPath", remap = false)
 public abstract class EcoExternalCpuDispatchMixin {
-    @Inject(method = "execute(Ljava/lang/Object;Lappeng/crafting/inv/ListCraftingInventory;ILappeng/me/service/CraftingService;Lappeng/api/networking/energy/IEnergyService;Lnet/minecraft/world/level/Level;)I",
+    @Inject(method = "execute(Ljava/lang/Object;Ljava/lang/Object;Lappeng/crafting/inv/ListCraftingInventory;ILappeng/me/service/CraftingService;Lappeng/api/networking/energy/IEnergyService;Lnet/minecraft/world/level/Level;)I",
             at = @At(value = "INVOKE", shift = At.Shift.AFTER,
                     target = "Lcn/dancingsnow/neoecoae/grid/crafting/execution/dispatch/ECOCraftingEnergyTransaction;returnIdleCredit(Lappeng/api/networking/energy/IEnergyService;)V"),
             cancellable = true)
-    private void appliedenhancements$deferStandardJob(Object job, ListCraftingInventory inventory,
+    private void appliedenhancements$deferStandardJob(Object owner, Object job, ListCraftingInventory inventory,
             int maxPatterns, CraftingService crafting, IEnergyService energy, Level level,
             CallbackInfoReturnable<Integer> callback) {
         if (AelisCycleDispatchScope.usesStandardWorkLoop(job, inventory)) {
