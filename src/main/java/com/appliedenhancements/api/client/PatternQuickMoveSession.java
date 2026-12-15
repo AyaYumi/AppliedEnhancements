@@ -16,8 +16,7 @@ import net.minecraft.world.inventory.Slot;
  * <p>Create one instance per opened screen and call {@link #clear()} when the
  * screen closes. Paste operations are sent through the server-authoritative
  * {@code PatternBatchMoveApi}; this object never changes a server inventory
- * directly. With integration disabled the session stays empty and cannot select,
- * draw, cut or paste.</p>
+ * directly. Operates independently of the AELIS planner toggle.</p>
  */
 public final class PatternQuickMoveSession {
     private final PatternQuickMoveController delegate = new PatternQuickMoveController();

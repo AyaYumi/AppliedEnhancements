@@ -5,6 +5,7 @@ import appeng.menu.me.common.IncrementalUpdateHelper;
 import appeng.menu.me.crafting.CraftingStatus;
 import com.appliedenhancements.ae2.ExactCraftingStatusEntry;
 import com.appliedenhancements.api.AelisExactCraftingCpu;
+import com.github.appliedenhancements.network.ExactAmountBudget;
 import java.math.BigInteger;
 import java.util.HashMap;
 import net.minecraft.network.FriendlyByteBuf;
@@ -66,13 +67,12 @@ public abstract class CraftingStatusExactMixin {
         int count = 0;
         for (var entry : entries) if (((ExactCraftingStatusEntry) entry).appliedenhancements$getPending() != null) count++;
         buf.writeVarInt(count);
-        int budget = 0;
+        var budget = new ExactAmountBudget();
         for (var entry : entries) {
             var amount = ((ExactCraftingStatusEntry) entry).appliedenhancements$getPending();
             if (amount == null) continue;
-            var bytes = amount.toByteArray(); budget += bytes.length;
-            if (bytes.length > 65536 || budget > 262144) throw new IllegalArgumentException("Exact status exceeds packet budget");
-            buf.writeVarLong(entry.getSerial()); buf.writeByteArray(bytes);
+            buf.writeVarLong(entry.getSerial());
+            budget.write(buf, amount);
         }
         int activeCount = 0;
         for (var entry : entries) if (((ExactCraftingStatusEntry) entry).appliedenhancements$getActive() != null) activeCount++;
@@ -80,9 +80,8 @@ public abstract class CraftingStatusExactMixin {
         for (var entry : entries) {
             var amount = ((ExactCraftingStatusEntry) entry).appliedenhancements$getActive();
             if (amount == null) continue;
-            var bytes = amount.toByteArray(); budget += bytes.length;
-            if (bytes.length > 65536 || budget > 262144) throw new IllegalArgumentException("Exact status exceeds packet budget");
-            buf.writeVarLong(entry.getSerial()); buf.writeByteArray(bytes);
+            buf.writeVarLong(entry.getSerial());
+            budget.write(buf, amount);
         }
         int storedCount = 0;
         for (var entry : entries) if (((ExactCraftingStatusEntry) entry).appliedenhancements$getStored() != null) storedCount++;
@@ -90,9 +89,8 @@ public abstract class CraftingStatusExactMixin {
         for (var entry : entries) {
             var amount = ((ExactCraftingStatusEntry) entry).appliedenhancements$getStored();
             if (amount == null) continue;
-            var bytes = amount.toByteArray(); budget += bytes.length;
-            if (bytes.length > 65536 || budget > 262144) throw new IllegalArgumentException("Exact status exceeds packet budget");
-            buf.writeVarLong(entry.getSerial()); buf.writeByteArray(bytes);
+            buf.writeVarLong(entry.getSerial());
+            budget.write(buf, amount);
         }
         int completedCount = 0;
         for (var entry : entries) if (((ExactCraftingStatusEntry) entry).appliedenhancements$getCompleted() != null) completedCount++;
@@ -100,9 +98,8 @@ public abstract class CraftingStatusExactMixin {
         for (var entry : entries) {
             var amount = ((ExactCraftingStatusEntry) entry).appliedenhancements$getCompleted();
             if (amount == null) continue;
-            var bytes = amount.toByteArray(); budget += bytes.length;
-            if (bytes.length > 65536 || budget > 262144) throw new IllegalArgumentException("Exact status exceeds packet budget");
-            buf.writeVarLong(entry.getSerial()); buf.writeByteArray(bytes);
+            buf.writeVarLong(entry.getSerial());
+            budget.write(buf, amount);
         }
         int batchCount = 0;
         for (var entry : entries) if (((ExactCraftingStatusEntry) entry).appliedenhancements$getLastBatch() != null) batchCount++;
@@ -111,14 +108,11 @@ public abstract class CraftingStatusExactMixin {
             var batch = ((ExactCraftingStatusEntry) entry).appliedenhancements$getLastBatch();
             if (batch == null) continue;
             buf.writeVarLong(entry.getSerial());
-            var bytes = batch.outputAmount().toByteArray(); budget += bytes.length;
-            if (bytes.length > 65536 || budget > 262144) throw new IllegalArgumentException("Batch status exceeds packet budget");
-            buf.writeByteArray(bytes); buf.writeVarInt(batch.inputs().size());
+            budget.write(buf, batch.outputAmount());
+            buf.writeVarInt(batch.inputs().size());
             for (var input : batch.inputs().entrySet()) {
                 appeng.api.stacks.AEKey.writeOptionalKey(buf, input.getKey());
-                bytes = input.getValue().toByteArray(); budget += bytes.length;
-                if (bytes.length > 65536 || budget > 262144) throw new IllegalArgumentException("Batch status exceeds packet budget");
-                buf.writeByteArray(bytes);
+                budget.write(buf, input.getValue());
             }
         }
     }
@@ -128,13 +122,11 @@ public abstract class CraftingStatusExactMixin {
         for (var entry : ci.getReturnValue().getEntries()) entries.put(entry.getSerial(), (ExactCraftingStatusEntry) entry);
         int count = buf.readVarInt();
         if (count < 0 || count > entries.size()) throw new io.netty.handler.codec.DecoderException("Invalid exact status count");
-        int budget = 0;
+        var budget = new ExactAmountBudget();
         for (int i = 0; i < count; i++) {
             var entry = entries.remove(buf.readVarLong());
-            var bytes = buf.readByteArray(65536); budget += bytes.length;
-            if (entry == null || bytes.length == 0 || budget > 262144) throw new io.netty.handler.codec.DecoderException("Invalid exact status entry");
-            var amount = new BigInteger(bytes);
-            if (amount.signum() < 0) throw new io.netty.handler.codec.DecoderException("Negative exact pending amount");
+            if (entry == null) throw new io.netty.handler.codec.DecoderException("Invalid exact status entry");
+            var amount = budget.read(buf);
             entry.appliedenhancements$setPending(amount);
         }
         entries.clear();
@@ -143,10 +135,8 @@ public abstract class CraftingStatusExactMixin {
         if (activeCount < 0 || activeCount > entries.size()) throw new io.netty.handler.codec.DecoderException("Invalid active status count");
         for (int i = 0; i < activeCount; i++) {
             var entry = entries.remove(buf.readVarLong());
-            var bytes = buf.readByteArray(65536); budget += bytes.length;
-            if (entry == null || bytes.length == 0 || budget > 262144) throw new io.netty.handler.codec.DecoderException("Invalid active status entry");
-            var amount = new BigInteger(bytes);
-            if (amount.signum() < 0) throw new io.netty.handler.codec.DecoderException("Negative exact active amount");
+            if (entry == null) throw new io.netty.handler.codec.DecoderException("Invalid active status entry");
+            var amount = budget.read(buf);
             entry.appliedenhancements$setActive(amount);
         }
         entries.clear();
@@ -155,10 +145,8 @@ public abstract class CraftingStatusExactMixin {
         if (storedCount < 0 || storedCount > entries.size()) throw new io.netty.handler.codec.DecoderException("Invalid stored status count");
         for (int i = 0; i < storedCount; i++) {
             var entry = entries.remove(buf.readVarLong());
-            var bytes = buf.readByteArray(65536); budget += bytes.length;
-            if (entry == null || bytes.length == 0 || budget > 262144) throw new io.netty.handler.codec.DecoderException("Invalid stored status entry");
-            var amount = new BigInteger(bytes);
-            if (amount.signum() < 0) throw new io.netty.handler.codec.DecoderException("Negative exact stored amount");
+            if (entry == null) throw new io.netty.handler.codec.DecoderException("Invalid stored status entry");
+            var amount = budget.read(buf);
             entry.appliedenhancements$setStored(amount);
         }
         entries.clear();
@@ -167,10 +155,8 @@ public abstract class CraftingStatusExactMixin {
         if (completedCount < 0 || completedCount > entries.size()) throw new io.netty.handler.codec.DecoderException("Invalid completed status count");
         for (int i = 0; i < completedCount; i++) {
             var entry = entries.remove(buf.readVarLong());
-            var bytes = buf.readByteArray(65536); budget += bytes.length;
-            if (entry == null || bytes.length == 0 || budget > 262144) throw new io.netty.handler.codec.DecoderException("Invalid completed status entry");
-            var amount = new BigInteger(bytes);
-            if (amount.signum() < 0) throw new io.netty.handler.codec.DecoderException("Negative completed amount");
+            if (entry == null) throw new io.netty.handler.codec.DecoderException("Invalid completed status entry");
+            var amount = budget.read(buf);
             entry.appliedenhancements$setCompleted(amount);
         }
         entries.clear();
@@ -179,17 +165,15 @@ public abstract class CraftingStatusExactMixin {
         if (batchCount < 0 || batchCount > entries.size()) throw new io.netty.handler.codec.DecoderException("Invalid batch status count");
         for (int i = 0; i < batchCount; i++) {
             var entry = entries.remove(buf.readVarLong());
-            var bytes = buf.readByteArray(65536); budget += bytes.length;
-            if (entry == null || bytes.length == 0 || budget > 262144) throw new io.netty.handler.codec.DecoderException("Invalid batch status entry");
-            var amount = new BigInteger(bytes);
+            if (entry == null) throw new io.netty.handler.codec.DecoderException("Invalid batch status entry");
+            var amount = budget.read(buf);
             int inputCount = buf.readVarInt();
             if (inputCount < 0 || inputCount > 64) throw new io.netty.handler.codec.DecoderException("Invalid batch input count");
             var inputs = new java.util.LinkedHashMap<appeng.api.stacks.AEKey, BigInteger>();
             for (int j = 0; j < inputCount; j++) {
                 var key = appeng.api.stacks.AEKey.readOptionalKey(buf);
-                bytes = buf.readByteArray(65536); budget += bytes.length;
-                if (key == null || bytes.length == 0 || budget > 262144) throw new io.netty.handler.codec.DecoderException("Invalid batch input");
-                var value = new BigInteger(bytes);
+                if (key == null) throw new io.netty.handler.codec.DecoderException("Invalid batch input");
+                var value = budget.read(buf);
                 if (value.signum() <= 0 || inputs.putIfAbsent(key, value) != null) throw new io.netty.handler.codec.DecoderException("Invalid batch input amount");
             }
             if (amount.signum() <= 0) throw new io.netty.handler.codec.DecoderException("Invalid batch output amount");

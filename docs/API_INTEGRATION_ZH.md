@@ -4,7 +4,7 @@
 
 [大整数 CPU 执行](#大整数-cpu-执行) · [共享投料事务](#共享投料事务)
 
-适用于 Minecraft `1.20.1` 的 Applied Enhancements `1.2.1-forge` 默认使用 AE2 `15.4.10`，声明 `[15.4.10,16)` 依赖范围，
+适用于 Minecraft `1.20.1` 的 Applied Enhancements `1.2.2-forge` 默认使用 AE2 `15.4.10`，声明 `[15.4.10,16)` 依赖范围，
 公开 API 使用 AE2 类型。CPU 显示用的内部钩子属于独立的兼容代码，更新依赖后请实际运行验证。
 
 本文面向 Forge 模组作者，涵盖依赖声明、公开 API、注册以及客户端和服务端接入。
@@ -34,7 +34,7 @@ AELIS 默认关闭。按需要选择开启方式。
 | `AelisCraftingPlanner.tryExecute` 或旧的 `MaxFastCraftingPlanner.tryExecute` | `shouldFallback()` 为 true 时，继续宿主原有的规划流程。关闭时 `applied() == false`，`fallbackCategory() == INTEGRATION_DISABLED`，诊断文本为 `integration_disabled`。调用不报告异常或分支失败，不触发回调，也不改动合成树、库存和缺料计数。如果规划器是在关闭时创建的，开启后请重新创建。 |
 | `AelisExactCraftingService.begin` 的两个重载 | 在调用处处理 `IllegalStateException`。它会在返回 Future 或开始计算之前**同步抛出**，即使请求量为零或能用 `long` 表示也一样。如果你的接入允许回退且数量能用 `long` 表示，请自行调用 AE2 的 `ICraftingService`。精确服务不会截断数量或代为发起原生请求。 |
 | 计划与循环辅助 API | 对新任务，`attachToPlan` 和 `attachExecutionMetadata` 原样返回计划。处理已有 AELIS 计划时，仍可使用 `preparePlan` 和 `copyMetadata`。传入已有的循环控制器时，取料保护与批量上限继续生效。 |
-| 终端、样板与物品操作 | 可以照常注册和查看注册列表。终端 `supports` 返回 false，这些功能会跳过解析器、菜单提供器和 AE2 样板解码。快速移动无法启用，`paste` 返回 false。`PatternBatchMoveApi.requestMove` 不发包，`execute` 返回失败的 `Result`，原因为 `Failure.INVALID_MENU`，移动数量为零。 |
+| 终端、样板与物品操作 | 独立于 AELIS 规划器开关。关闭 AELIS 时，终端 `supports`、`PatternDuplicateApi`（重复与失效样板检测）、`PatternQuickMoveSession`、`PatternBatchMoveApi` 与 `NetworkItemContextMenuApi` 仍正常工作。 |
 
 除另有说明外，下文都按 **AELIS 已开启**来介绍。开关对规划、CPU 执行与存档、存储、界面、网络和可选联动的影响见配置参考。[配置参考](../CONFIGURATION.md#总开关涵盖的改动)
 
@@ -46,7 +46,7 @@ AELIS 默认关闭。按需要选择开启方式。
 | Java | `17` | 编译与运行目标 |
 | Forge | `47.4.20` | 开发运行环境，声明范围 `[47.4.10,)` |
 | Applied Energistics 2 | `15.4.10` | 声明范围 `[15.4.10,16)`。公共接口直接引用 AE2 类型 |
-| Applied Enhancements | `1.2.1-forge` | 本文档对应版本 |
+| Applied Enhancements | `1.2.2-forge` | 本文档对应版本 |
 
 通过常规合成服务提交 BigInteger 计划，并检查 CPU 的提交结果。提交前没有统一的 CPU 能力检查。AE2 的标准 `long` 字段用于兼容，数量可能被限制在 `Long.MAX_VALUE`。旧的 `isPreviewOnly` 标记只表示发生了这种截顶，不会强制变成模拟计划，也不会改写 CPU 的提交结果。未经适配的 CPU 即使接受了订单，也不保证能按精确数量执行。服务端用 `AelisExactCraftingPlanApi.read(plan)` 获取精确数量。替换计划时，用 `AelisCycleExecutionApi.copyMetadata` 保留这些数量。
 
@@ -114,10 +114,10 @@ dependencies {
     compileOnly fg.deobf('maven.modrinth:ae2:15.4.10')
 
     // 仅用于编译，不要把 Applied Enhancements 打入自己的 JAR。
-    compileOnly fg.deobf('com.appliedenhancements:appliedenhancements:1.2.1-forge')
+    compileOnly fg.deobf('com.appliedenhancements:appliedenhancements:1.2.2-forge')
 
     // 只有需要在开发运行环境中联调时才添加。
-    runtimeOnly fg.deobf('com.appliedenhancements:appliedenhancements:1.2.1-forge')
+    runtimeOnly fg.deobf('com.appliedenhancements:appliedenhancements:1.2.2-forge')
 }
 ```
 

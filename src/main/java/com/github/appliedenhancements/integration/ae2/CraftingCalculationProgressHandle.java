@@ -2,7 +2,9 @@ package com.github.appliedenhancements.integration.ae2;
 
 import appeng.api.stacks.AEKey;
 import com.appliedenhancements.runtime.AelisPlanningLog;
+import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.math.MathContext;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -68,7 +70,12 @@ public final class CraftingCalculationProgressHandle {
         phase = CraftingCalculationProgressPhase.FAILED;
         Throwable cause = failure instanceof ExecutionException && failure.getCause() != null
                 ? failure.getCause() : failure;
-        AelisPlanningLog.error("Crafting calculation failed for {} x{} using {}", target, amount, path, cause);
+        AelisPlanningLog.error("Crafting calculation failed for {} x{} using {}", target, logAmount(amount), path, cause);
+    }
+
+    static String logAmount(BigInteger value) {
+        if (value == null || value.bitLength() <= 256) return String.valueOf(value);
+        return new BigDecimal(value, MathContext.DECIMAL64).stripTrailingZeros().toString();
     }
 
     public CraftingCalculationProgressHandle(long generation) {

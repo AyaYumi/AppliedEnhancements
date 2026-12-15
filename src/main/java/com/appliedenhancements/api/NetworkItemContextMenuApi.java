@@ -1,7 +1,6 @@
 package com.appliedenhancements.api;
 
 import appeng.api.stacks.AEKey;
-import com.appliedenhancements.config.PlannerIntegration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -19,8 +18,7 @@ import net.minecraft.resources.ResourceLocation;
  * the player opens the menu, so visibility can depend on the current key,
  * amount and crafting state. Actions run on the client and must use the
  * supplied context helpers or their own validated network request for any
- * server-side change. When integration is disabled, registrations are retained
- * but no entries are built or activated.</p>
+ * server-side change. Operates independently of the AELIS planner toggle.</p>
  */
 public final class NetworkItemContextMenuApi {
     private static final ConcurrentHashMap<ResourceLocation, Registration> BY_ID =
@@ -55,7 +53,6 @@ public final class NetworkItemContextMenuApi {
 
     /** Builds all third-party entries for one opened menu. */
     public static List<Entry> entries(Context context) {
-        if (!PlannerIntegration.enabled()) return List.of();
         Objects.requireNonNull(context, "context");
         var result = new ArrayList<Entry>();
         for (Registration registration : REGISTRATIONS) {
@@ -117,7 +114,6 @@ public final class NetworkItemContextMenuApi {
         }
 
         public void activate(Context context) {
-            if (!PlannerIntegration.enabled()) return;
             action.accept(Objects.requireNonNull(context, "context"));
         }
     }
