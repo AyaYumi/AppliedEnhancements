@@ -22,6 +22,8 @@ import com.appliedenhancements.api.AelisCycleSeedPolicy;
 import com.appliedenhancements.runtime.AelisCycleExecutionNbt;
 import com.github.appliedenhancements.integration.ae2.AelisCraftingTreeNodeBridge;
 import com.github.appliedenhancements.integration.ae2.AelisCraftingTreeProcessBridge;
+import com.github.appliedenhancements.integration.ae2.AelisCalculationPath;
+import com.github.appliedenhancements.network.CraftingCalculationPathPayload;
 import com.electronwill.nightconfig.core.CommentedConfig;
 import com.electronwill.nightconfig.core.concurrent.SynchronizedConfig;
 import com.electronwill.nightconfig.toml.TomlFormat;
@@ -43,6 +45,7 @@ import net.neoforged.fml.config.ModConfig;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import sun.misc.Unsafe;
 
 class AelisExactCyclicPlanningTest {
@@ -66,13 +69,25 @@ class AelisExactCyclicPlanningTest {
 
     @AfterEach void unloadConfig() { Config.SPEC.acceptConfig(null); }
 
-    @Test void exactCyclicAmountsReachClientRowsAndTooltipsWithoutClampingOrMixingOrdinaryWork() throws Exception {
-        AEKey key = AEItemKey.of(Items.EMERALD);
-        var cyclic = new BigInteger("44444444444444444444448");
-        var crafted = cyclic.multiply(BigInteger.TWO).add(BigInteger.valueOf(17));
-        var payload = new com.github.appliedenhancements.network.CraftingCalculationPathPayload(42,
-                com.github.appliedenhancements.integration.ae2.AelisCalculationPath.AELIS,
-                Map.of(key, Long.MAX_VALUE), Map.of(key, crafted), Map.of(), Map.of(), null, null, Map.of(key, cyclic));
+    @ParameterizedTest
+    @ValueSource(ints = {33220, 34000, 65535})
+    void sixteenCompressionLevelsRoundTripWithExactAmounts(int exponent) throws Exception {
+        var output = BigInteger.TEN.pow(exponent);
+        var amount = output;
+        var storageBytes = BigInteger.ZERO;
+        var crafted = new LinkedHashMap<AEKey, BigInteger>();
+        var items = BuiltInRegistries.ITEM.stream().filter(item -> item != Items.AIR).iterator();
+        for (int level = 16; level > 0; level--) {
+            crafted.put(AEItemKey.of(items.next()), amount);
+            storageBytes = storageBytes.add(amount);
+            amount = amount.multiply(BigInteger.valueOf(9));
+        }
+        var payload = new CraftingCalculationPathPayload(42, AelisCalculationPath.AELIS,
+                Map.of(), crafted, Map.of(AEItemKey.of(items.next()), amount), Map.of(), storageBytes, output);
+        assertEquals(payload, roundTrip(payload));
+    }
+
+    private static CraftingCalculationPathPayload roundTrip(CraftingCalculationPathPayload payload) throws Exception {
         var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         // NeoForge's registry setup event normally enables item ID synchronization.
         // Enable it just for this standalone packet round trip, then restore it.
@@ -84,32 +99,42 @@ class AelisExactCyclicPlanningTest {
         var buffer = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), registries,
                 net.neoforged.neoforge.network.connection.ConnectionType.NEOFORGE);
         try {
-            var codec = com.github.appliedenhancements.network.CraftingCalculationPathPayload.STREAM_CODEC;
+            var codec = CraftingCalculationPathPayload.STREAM_CODEC;
             codec.encode(buffer, payload);
             var decoded = codec.decode(buffer);
-            assertEquals(payload, decoded);
             assertEquals(0, buffer.readableBytes());
-            var menu = new com.appliedenhancements.mixin.CraftConfirmMenuMixin() {};
-            menu.appliedenhancements$setCyclicCraftAmounts(decoded.cyclicCraftAmounts());
-            menu.appliedenhancements$setBigIntegerCyclicCraftAmounts(decoded.bigIntegerCyclicCraftAmounts());
-            menu.appliedenhancements$setBigIntegerCraftAmounts(decoded.bigIntegerCraftAmounts());
-            assertEquals(cyclic, menu.appliedenhancements$getBigIntegerCyclicCraftAmounts().get(key));
-            assertEquals(crafted, menu.appliedenhancements$getBigIntegerCraftAmounts().get(key));
-            var amount = menu.appliedenhancements$getBigIntegerCyclicCraftAmounts().get(key);
-            assertEquals("44.4Z", com.appliedenhancements.client.CraftingPlanAmountFormatter.format(
-                    key, amount, appeng.api.stacks.AmountFormat.SLOT));
-            assertEquals("44,444,444,444,444,444,444,448", com.appliedenhancements.client.CraftingPlanAmountFormatter.format(
-                    key, amount, appeng.api.stacks.AmountFormat.FULL));
-            var snapshot = menu.appliedenhancements$getBigIntegerCyclicCraftAmounts();
-            assertSame(snapshot, menu.appliedenhancements$getBigIntegerCyclicCraftAmounts());
-            menu.appliedenhancements$setCyclicCraftAmounts(Map.of(key, 7L));
-            menu.appliedenhancements$setBigIntegerCyclicCraftAmounts(Map.of());
-            assertEquals(BigInteger.valueOf(7), menu.appliedenhancements$getBigIntegerCyclicCraftAmounts().get(key));
-            assertEquals(cyclic, snapshot.get(key));
+            return decoded;
         } finally {
             buffer.release();
             setSync.invoke(BuiltInRegistries.ITEM, wasSynced);
         }
+    }
+
+    @Test void exactCyclicAmountsReachClientRowsAndTooltipsWithoutClampingOrMixingOrdinaryWork() throws Exception {
+        AEKey key = AEItemKey.of(Items.EMERALD);
+        var cyclic = new BigInteger("44444444444444444444448");
+        var crafted = cyclic.multiply(BigInteger.TWO).add(BigInteger.valueOf(17));
+        var payload = new CraftingCalculationPathPayload(42, AelisCalculationPath.AELIS,
+                Map.of(key, Long.MAX_VALUE), Map.of(key, crafted), Map.of(), Map.of(), null, null, Map.of(key, cyclic));
+        var decoded = roundTrip(payload);
+        assertEquals(payload, decoded);
+        var menu = new com.appliedenhancements.mixin.CraftConfirmMenuMixin() {};
+        menu.appliedenhancements$setCyclicCraftAmounts(decoded.cyclicCraftAmounts());
+        menu.appliedenhancements$setBigIntegerCyclicCraftAmounts(decoded.bigIntegerCyclicCraftAmounts());
+        menu.appliedenhancements$setBigIntegerCraftAmounts(decoded.bigIntegerCraftAmounts());
+        assertEquals(cyclic, menu.appliedenhancements$getBigIntegerCyclicCraftAmounts().get(key));
+        assertEquals(crafted, menu.appliedenhancements$getBigIntegerCraftAmounts().get(key));
+        var amount = menu.appliedenhancements$getBigIntegerCyclicCraftAmounts().get(key);
+        assertEquals("44.4Z", com.appliedenhancements.client.CraftingPlanAmountFormatter.format(
+                key, amount, appeng.api.stacks.AmountFormat.SLOT));
+        assertEquals("44,444,444,444,444,444,444,448", com.appliedenhancements.client.CraftingPlanAmountFormatter.format(
+                key, amount, appeng.api.stacks.AmountFormat.FULL));
+        var snapshot = menu.appliedenhancements$getBigIntegerCyclicCraftAmounts();
+        assertSame(snapshot, menu.appliedenhancements$getBigIntegerCyclicCraftAmounts());
+        menu.appliedenhancements$setCyclicCraftAmounts(Map.of(key, 7L));
+        menu.appliedenhancements$setBigIntegerCyclicCraftAmounts(Map.of());
+        assertEquals(BigInteger.valueOf(7), menu.appliedenhancements$getBigIntegerCyclicCraftAmounts().get(key));
+        assertEquals(cyclic, snapshot.get(key));
     }
 
     @Test void cycleDemandUsesTheExactRequestInsteadOfItsSaturatedLongProjection() throws Exception {

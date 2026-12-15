@@ -4,7 +4,6 @@ import appeng.client.gui.me.patternaccess.PatternContainerRecord;
 import appeng.client.gui.me.patternaccess.PatternSlot;
 import com.appliedenhancements.api.PatternBatchMoveApi;
 import com.appliedenhancements.api.PatternSlotRef;
-import com.appliedenhancements.config.PlannerIntegration;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -30,7 +29,7 @@ public final class PatternQuickMoveController {
     }
 
     public void setEnabled(boolean enabled) {
-        this.enabled = enabled && PlannerIntegration.enabled();
+        this.enabled = enabled;
         if (!enabled) {
             clear();
         }
@@ -187,7 +186,6 @@ public final class PatternQuickMoveController {
 
     public boolean cutSelectedPattern(
             PatternSlot slot, Map<PatternSlotRef, PatternSlotRef> displayToSource) {
-        if (!PlannerIntegration.enabled()) return false;
         PatternSlotRef source = resolve(slot, displayToSource);
         if (!selected.contains(source) || selected.size() > PatternBatchMoveApi.MAX_SOURCES) {
             return false;
@@ -198,7 +196,6 @@ public final class PatternQuickMoveController {
     }
 
     public int cutGroup(Collection<PatternContainerRecord> containers) {
-        if (!PlannerIntegration.enabled()) return 0;
         var sources = new LinkedHashSet<PatternSlotRef>();
         for (PatternContainerRecord container : containers) {
             var inventory = container.getInventory();
@@ -237,7 +234,7 @@ public final class PatternQuickMoveController {
 
     public boolean isSelected(
             PatternSlot slot, Map<PatternSlotRef, PatternSlotRef> displayToSource) {
-        return PlannerIntegration.enabled() && selected.contains(resolve(slot, displayToSource));
+        return selected.contains(resolve(slot, displayToSource));
     }
 
     public boolean hasCutBuffer() {

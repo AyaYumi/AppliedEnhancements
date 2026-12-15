@@ -36,8 +36,6 @@ public record CraftingCalculationPathPayload(
     }
     private static final int MAX_CYCLIC_AMOUNT_ENTRIES = 1_000_000;
     private static final int MAX_BIG_INTEGER_ENTRIES = 1_024;
-    private static final int MAX_BIG_INTEGER_BYTES = 65_536;
-    private static final int MAX_BIG_INTEGER_TOTAL_BYTES = 262_144;
     public static final Type<CraftingCalculationPathPayload> TYPE =
             new Type<>(AppliedEnhancements.id("aelis_calculation_path"));
     public static final StreamCodec<RegistryFriendlyByteBuf, CraftingCalculationPathPayload> STREAM_CODEC =
@@ -62,7 +60,6 @@ public record CraftingCalculationPathPayload(
     }
 
     public CraftingCalculationPathPayload {
-        if (finalOutputAmount != null) new com.appliedenhancements.api.AelisExactRequest(finalOutputAmount);
         if (containerId < 0) {
             throw new IllegalArgumentException("containerId must be non-negative");
         }
@@ -82,38 +79,27 @@ public record CraftingCalculationPathPayload(
             copy.put(entry.getKey(), entry.getValue());
         }
         cyclicCraftAmounts = Map.copyOf(copy);
-        int[] budget = {0};
+        var budget = new ExactAmountBudget();
         bigIntegerCraftAmounts = copyExactAmounts(bigIntegerCraftAmounts, budget);
         bigIntegerMissingAmounts = copyExactAmounts(bigIntegerMissingAmounts, budget);
         bigIntegerStoredAmounts = copyExactAmounts(bigIntegerStoredAmounts, budget);
         bigIntegerCyclicCraftAmounts = copyExactAmounts(bigIntegerCyclicCraftAmounts, budget);
-        if (bigIntegerBytes != null) {
-            int byteCount = bigIntegerBytes.toByteArray().length;
-            if (bigIntegerBytes.signum() < 0 || byteCount > MAX_BIG_INTEGER_BYTES
-                    || budget[0] > MAX_BIG_INTEGER_TOTAL_BYTES - byteCount) {
-                throw new IllegalArgumentException("Exact storage bytes exceed payload budget or are negative");
-            }
-        }
+        if (bigIntegerBytes != null) budget.account(bigIntegerBytes);
+        if (finalOutputAmount != null) budget.account(finalOutputAmount);
     }
 
-    private static Map<AEKey, BigInteger> copyExactAmounts(Map<AEKey, BigInteger> amounts, int[] budget) {
+    private static Map<AEKey, BigInteger> copyExactAmounts(Map<AEKey, BigInteger> amounts, ExactAmountBudget budget) {
         Objects.requireNonNull(amounts, "amounts");
         if (amounts.size() > MAX_BIG_INTEGER_ENTRIES) {
             throw new IllegalArgumentException("Too many BigInteger craft amount entries");
         }
         var exactCopy = new LinkedHashMap<AEKey, BigInteger>();
         for (var entry : amounts.entrySet()) {
-            int entryBytes = entry.getValue() == null
-                    ? 0
-                    : entry.getValue().toByteArray().length;
-            if (entry.getKey() == null || entry.getValue() == null
-                    || entry.getValue().signum() <= 0
-                    || entryBytes > MAX_BIG_INTEGER_BYTES
-                    || budget[0] > MAX_BIG_INTEGER_TOTAL_BYTES - entryBytes) {
+            if (entry.getKey() == null || entry.getValue() == null || entry.getValue().signum() <= 0) {
                 throw new IllegalArgumentException(
-                        "BigInteger craft amounts must use bounded positive values");
+                        "BigInteger craft amounts must use non-null keys and positive values");
             }
-            budget[0] += entryBytes;
+            budget.account(entry.getValue());
             exactCopy.put(entry.getKey(), entry.getValue());
         }
         return Map.copyOf(exactCopy);
@@ -149,7 +135,7 @@ public record CraftingCalculationPathPayload(
         buffer.writeBoolean(payload.bigIntegerBytes != null);
         if (payload.bigIntegerBytes != null) buffer.writeByteArray(payload.bigIntegerBytes.toByteArray());
         buffer.writeBoolean(payload.finalOutputAmount != null);
-        if (payload.finalOutputAmount != null) buffer.writeUtf(payload.finalOutputAmount.toString(), 256);
+        if (payload.finalOutputAmount != null) buffer.writeByteArray(payload.finalOutputAmount.toByteArray());
         buffer.writeVarInt(payload.bigIntegerCyclicCraftAmounts.size());
         for (var entry : payload.bigIntegerCyclicCraftAmounts.entrySet()) {
             AEKey.writeKey(buffer, entry.getKey());
@@ -177,20 +163,12 @@ public record CraftingCalculationPathPayload(
                     throw new DecoderException("Invalid cyclic craft amount entry");
                 }
             }
-            int[] budget = {0};
+            var budget = new ExactAmountBudget();
             var bigIntegerCraftAmounts = decodeExactAmounts(buffer, budget);
             var bigIntegerMissingAmounts = decodeExactAmounts(buffer, budget);
             var bigIntegerStoredAmounts = decodeExactAmounts(buffer, budget);
-            BigInteger bigIntegerBytes = null;
-            if (buffer.readBoolean()) {
-                byte[] encoded = buffer.readByteArray(MAX_BIG_INTEGER_BYTES);
-                if (budget[0] > MAX_BIG_INTEGER_TOTAL_BYTES - encoded.length) {
-                    throw new DecoderException("Exact storage bytes exceed payload budget");
-                }
-                budget[0] += encoded.length;
-                bigIntegerBytes = new BigInteger(encoded);
-            }
-            var finalOutputAmount = buffer.readBoolean() ? new BigInteger(buffer.readUtf(256)) : null;
+            var bigIntegerBytes = buffer.readBoolean() ? budget.read(buffer) : null;
+            var finalOutputAmount = buffer.readBoolean() ? budget.read(buffer) : null;
             var bigIntegerCyclicCraftAmounts = decodeExactAmounts(buffer, budget);
             return new CraftingCalculationPathPayload(
                     containerId, AelisCalculationPath.fromNetworkId(pathId),
@@ -201,7 +179,7 @@ public record CraftingCalculationPathPayload(
         }
     }
 
-    private static Map<AEKey, BigInteger> decodeExactAmounts(RegistryFriendlyByteBuf buffer, int[] budget) {
+    private static Map<AEKey, BigInteger> decodeExactAmounts(RegistryFriendlyByteBuf buffer, ExactAmountBudget budget) {
         int exactAmountCount = buffer.readVarInt();
         if (exactAmountCount < 0 || exactAmountCount > MAX_BIG_INTEGER_ENTRIES) {
             throw new DecoderException("Invalid BigInteger amount entry count");
@@ -209,12 +187,7 @@ public record CraftingCalculationPathPayload(
         var amounts = new LinkedHashMap<AEKey, BigInteger>();
         for (int index = 0; index < exactAmountCount; index++) {
             AEKey key = AEKey.readKey(buffer);
-            byte[] encoded = buffer.readByteArray(MAX_BIG_INTEGER_BYTES);
-            if (budget[0] > MAX_BIG_INTEGER_TOTAL_BYTES - encoded.length) {
-                throw new DecoderException("BigInteger amounts exceed payload budget");
-            }
-            budget[0] += encoded.length;
-            BigInteger amount = new BigInteger(encoded);
+            BigInteger amount = budget.read(buffer);
             if (key == null || amount.signum() <= 0 || amounts.putIfAbsent(key, amount) != null) {
                 throw new DecoderException("Invalid BigInteger amount entry");
             }

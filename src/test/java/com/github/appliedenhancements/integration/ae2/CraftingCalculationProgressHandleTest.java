@@ -4,9 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.math.BigInteger;
 import org.junit.jupiter.api.Test;
 
 class CraftingCalculationProgressHandleTest {
+    @Test void hugeFailedRequestsUseShortScientificNotation() {
+        assertEquals("1234", CraftingCalculationProgressHandle.logAmount(BigInteger.valueOf(1234)));
+        assertEquals("1E+65535", CraftingCalculationProgressHandle.logAmount(BigInteger.TEN.pow(65535)));
+    }
+
     @Test
     void tracksAttemptAndClampsExecutionProgress() {
         var handle = new CraftingCalculationProgressHandle(7);

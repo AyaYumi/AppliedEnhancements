@@ -1,6 +1,6 @@
 # Configuration / 配置参考
 
-Applied Enhancements **1.2.1** for Minecraft **1.21.1 / NeoForge** reads its
+Applied Enhancements **1.2.2** for Minecraft **1.21.1 / NeoForge** reads its
 settings from `config/appliedenhancements-common.toml` in each instance.
 
 [中文说明](#中文) · [English API guide](docs/API_INTEGRATION.md) · [中文接口文档](docs/API_INTEGRATION_ZH.md)
@@ -33,7 +33,7 @@ applies the saved value again. Multiplayer clients follow the server's setting.
 Calculations already accepted by AELIS and existing AELIS jobs keep their
 planning and execution support after switching off. To recalculate an exact
 request from an old confirmation screen, its grid must currently allow AELIS. Both settings use
-network protocol `13`, and the server synchronizes live changes to clients.
+network protocol `14`, and the server synchronizes live changes to clients.
 The standalone enhanced ME devices work with either setting.
 
 ### Recover a detached order
@@ -288,7 +288,7 @@ enable_automatic_planner = true
 
 命令和 `AelisPlannerControlApi.setEnabled(...)` 修改本次运行中的状态。
 要保留重启后的默认值，请修改配置文件。重新加载通用配置后，会再次使用文件中保存的值。
-联机时以服务端为准，服务端会把实时开关同步给客户端，两种状态都使用网络协议 `13`。
+联机时以服务端为准，服务端会把实时开关同步给客户端，两种状态都使用网络协议 `14`。
 
 关闭后，已经被 AELIS 接受的计算和已有订单继续获得规划、执行支持。
 在旧确认页重新计算精确数量的请求时，该网络须仍可使用 AELIS。

@@ -148,7 +148,7 @@ public class AppliedEnhancements {
     }
 
     private void registerPayloads(final RegisterPayloadHandlersEvent event) {
-        final PayloadRegistrar registrar = event.registrar("13");
+        final PayloadRegistrar registrar = event.registrar("14");
         NetworkHandler.register(registrar);
         registrar.optional().playToClient(GridPlanningMenuPayload.TYPE, GridPlanningMenuPayload.STREAM_CODEC, GridPlanningMenuPayload::handle);
         ServerConfigSyncPayload.register(registrar);

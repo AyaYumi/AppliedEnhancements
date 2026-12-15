@@ -162,40 +162,51 @@ class DisabledIntegrationApiTest {
         }
     }
 
-    @Test void neitherMenuExtensionsNorRegisteredHandlersCanMovePatternsOrSendRequests() throws Exception {
+    @Test void patternBatchMoveWorksWhileAelisIsDisabled() throws Exception {
         var player = allocate(ServerPlayer.class);
-        PatternBatchMoveApi.registerMenuHandler(id("move"), 10, untouched(PatternBatchMoveApi.MenuHandler.class));
+        var handled = new java.util.concurrent.atomic.AtomicInteger();
+        PatternBatchMoveApi.registerMenuHandler(id("move"), 10, new PatternBatchMoveApi.MenuHandler() {
+            @Override public boolean supports(AbstractContainerMenu menu) { return menu instanceof Menu; }
+            @Override public PatternBatchMoveApi.Result movePatterns(
+                    ServerPlayer p, AbstractContainerMenu m, PatternBatchMoveApi.Request req) {
+                handled.incrementAndGet();
+                return PatternBatchMoveApi.Result.success(req.sources().size());
+            }
+        });
         var request = new PatternBatchMoveApi.Request(23, List.of(new PatternSlotRef(1, 0)), List.of(2L), -1);
-        for (Menu menu : List.of(new Menu(), new ExtensionMenu())) {
-            player.containerMenu = menu;
-            assertEquals(PatternBatchMoveApi.Result.failure(PatternBatchMoveApi.Failure.INVALID_MENU),
-                    PatternBatchMoveApi.execute(player, request));
-        }
-        // No connection or payload channel is installed in this process.
-        PatternBatchMoveApi.requestMove(request.menuId(), request.sources(), request.targetContainerIds(), -1);
+        player.containerMenu = new Menu();
+        assertEquals(PatternBatchMoveApi.Result.success(1), PatternBatchMoveApi.execute(player, request));
+        assertEquals(1, handled.get());
+        player.containerMenu = new ExtensionMenu();
+        assertEquals(PatternBatchMoveApi.Result.success(1), PatternBatchMoveApi.execute(player, request));
     }
 
-    @Test void thirdPartyScreenRegistrationsDoNotActivateMenuProvidersDecodersOrGestures() throws Exception {
+    @Test void terminalPatternAndContextMenuApisWorkWhileAelisIsDisabled() throws Exception {
         var family = PatternTerminalIntegrationApi.Family.AE2_PATTERN_ACCESS;
+        assertTrue(PatternTerminalIntegrationApi.supports(
+                "appeng.client.gui.me.patternaccess.PatternAccessTermScreen", family));
         PatternTerminalIntegrationApi.register(id("terminal"), family, getClass().getName());
-        assertFalse(PatternTerminalIntegrationApi.supports(this, family));
+        assertTrue(PatternTerminalIntegrationApi.supports(this, family));
+
         var context = untouched(NetworkItemContextMenuApi.Context.class);
-        NetworkItemContextMenuApi.register(id("entries"), 10, ignored -> fail("called menu provider"));
-        assertTrue(NetworkItemContextMenuApi.entries(context).isEmpty());
-        new NetworkItemContextMenuApi.Entry(Component.literal("menu"), ignored -> fail("activated entry")).activate(context);
+        var activated = new java.util.concurrent.atomic.AtomicBoolean();
+        var menuEntry = new NetworkItemContextMenuApi.Entry(Component.literal("menu"), ignored -> activated.set(true));
+        NetworkItemContextMenuApi.register(id("entries"), 10, c -> c == context ? List.of(menuEntry) : List.of());
+        assertEquals(List.of(menuEntry), NetworkItemContextMenuApi.entries(context));
+        menuEntry.activate(context);
+        assertTrue(activated.get());
 
         var level = allocate(ServerLevel.class);
         var stack = Items.PAPER.getDefaultInstance();
-        PatternDuplicateApi.registerOutputResolver(id("resolver"), 10, (s, l) -> fail("decoded pattern"));
-        assertTrue(PatternDuplicateApi.resolveOutputs(stack, level).isEmpty());
-        assertTrue(PatternDuplicateApi.outputMatchesSearch(stack, level, "otherwise hidden"));
+        PatternDuplicateApi.registerOutputResolver(id("resolver"), 10, (s, l) -> s == stack ? List.of(KEY) : List.of());
+        assertEquals(List.of(KEY), PatternDuplicateApi.resolveOutputs(stack, level));
+        assertTrue(PatternDuplicateApi.outputMatchesSearch(stack, level, "unchanged"));
+        assertFalse(PatternDuplicateApi.outputMatchesSearch(stack, level, "something_else"));
         var session = new PatternQuickMoveSession();
         session.setEnabled(true);
-        assertFalse(session.enabled());
-        assertFalse(session.beginSelection(1, 1, 0, 0, 10, 10, false));
-        assertEquals(0, session.cutGroup(null));
-        assertFalse(session.cutSelectedPattern(null, Map.of()));
-        assertFalse(session.paste(23, List.of(2L), -1));
+        assertTrue(session.enabled());
+        assertTrue(session.beginSelection(1, 1, 0, 0, 10, 10, false));
+        assertEquals(0, session.cutGroup(List.of()));
     }
 
     private static ResourceLocation id(String path) { return ResourceLocation.fromNamespaceAndPath("disabledtest", path); }
@@ -222,7 +233,7 @@ class DisabledIntegrationApiTest {
 
     private static final class ExtensionMenu extends Menu implements PatternBatchMoveApi.MenuExtension {
         @Override public PatternBatchMoveApi.Result movePatterns(ServerPlayer player, PatternBatchMoveApi.Request request) {
-            return fail("called menu extension");
+            return PatternBatchMoveApi.Result.success(request.sources().size());
         }
     }
 }

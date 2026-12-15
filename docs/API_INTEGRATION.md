@@ -4,7 +4,7 @@
 
 [Exact CPU execution](#exact-cpu-execution) · [Shared batch execution](#shared-batch-execution)
 
-Applied Enhancements `1.2.1` for Minecraft `1.21.1` builds against AE2 `19.2.18` and retains
+Applied Enhancements `1.2.2` for Minecraft `1.21.1` builds against AE2 `19.2.18` and retains
 the `[19.2.17,)` dependency range. Public API
 signatures use AE2 types. The internal hooks for CPU displays are separate compatibility code. Verify them in a running game after changing dependencies.
 
@@ -35,7 +35,7 @@ Later setting changes preserve it, and individual attempts can still fall back t
 | `AelisCraftingPlanner.tryExecute` or legacy `MaxFastCraftingPlanner.tryExecute` | Continue the host's original planning path when `shouldFallback()` is true. The disabled result has `applied() == false` and `fallbackCategory() == INTEGRATION_DISABLED`, with the diagnostic `integration_disabled`. It reports no error or branch failure, runs no callbacks, and leaves the tree, inventory, and missing-item counter unchanged. Create a fresh planner after enabling AELIS if you previously created one while it was off. |
 | Either overload of `AelisExactCraftingService.begin` | Handle `IllegalStateException` at the call site. It is thrown **synchronously**, before a future is returned or work starts. This also applies to zero and to amounts that fit in a `long`. If your integration allows a native fallback and the amount fits, call AE2's `ICraftingService` yourself. The exact service never truncates the amount or starts a native request for you. |
 | Plan and cycle helpers | `attachToPlan` and `attachExecutionMetadata` return the original plan unchanged for new work. Keep using `preparePlan` and `copyMetadata` with existing AELIS plans. Input guards and batch limits still apply when you pass an existing cycle controller. |
-| Terminal, pattern, and item actions | You can still register integrations and read the registration lists. Terminal `supports` returns false, and these integrations skip resolvers, menu providers, and AE2's pattern decoder. Quick Move cannot be enabled and `paste` returns false. `PatternBatchMoveApi.requestMove` sends nothing. `execute` returns a failed `Result` with `Failure.INVALID_MENU` and zero patterns moved. |
+| Terminal, pattern, and item actions | Independent of the AELIS planner switch. Terminal `supports`, `PatternDuplicateApi` (duplicate and invalid pattern checks), `PatternQuickMoveSession`, `PatternBatchMoveApi`, and `NetworkItemContextMenuApi` all remain active while AELIS is off. |
 
 The rest of this guide assumes **AELIS is enabled** unless noted. The configuration reference describes the switch's effects on planning, CPU execution and saves, storage, UI, networking, and optional mods. [Configuration reference](../CONFIGURATION.md#what-the-master-switch-covers)
 
@@ -47,7 +47,7 @@ The rest of this guide assumes **AELIS is enabled** unless noted. The configurat
 | Java | `21` | Compilation and runtime target |
 | NeoForge | `21.1.248` | Development runtime. Declared range `[21.1.220,)` |
 | Applied Energistics 2 | `19.2.18` | Declared range `[19.2.17,)`. Public signatures directly reference AE2 types |
-| Applied Enhancements | `1.2.1` | Version covered by this guide |
+| Applied Enhancements | `1.2.2` | Version covered by this guide |
 
 Submit a BigInteger plan through the usual crafting service and check the CPU's submission result. There is no universal CPU capability check before submission. AE2's standard `long` fields carry compatibility values and can be capped at `Long.MAX_VALUE`. The legacy `isPreviewOnly` marker only signals this saturation. It leaves `simulation()` and the CPU's submission result unchanged. A successful submission to an unadapted CPU does not establish that the CPU can execute the exact quantities. Read those quantities on the server with `AelisExactCraftingPlanApi.read(plan)` and preserve them with `AelisCycleExecutionApi.copyMetadata` if you replace the plan.
 
@@ -103,10 +103,10 @@ dependencies {
     compileOnly "org.appliedenergistics:appliedenergistics2:19.2.18"
 
     // Compile against the API without embedding this mod in your own JAR.
-    compileOnly files("libs/appliedenhancements-1.2.1.jar")
+    compileOnly files("libs/appliedenhancements-1.2.2.jar")
 
     // Add this only when the development run needs the integration at runtime.
-    runtimeOnly files("libs/appliedenhancements-1.2.1.jar")
+    runtimeOnly files("libs/appliedenhancements-1.2.2.jar")
 }
 ```
 
@@ -178,7 +178,7 @@ The table shows where and when to call the main APIs. Some operations in the sha
 | Batch movement | Register server handlers during Common Setup. Call `requestMove` on the client or `execute` on the server | There is no public result callback or future. Observe authoritative menu updates, or provide your own result protocol |
 | Infinite-cell item tag | Load server data-pack tags and query after tags are available | Minecraft synchronizes item tags. The Java marker interface only identifies a type in the local process |
 
-Use the same Applied Enhancements build on both sides. Both modes require payload protocol `13` and share the AE2 `CraftingStatus` extension. The server synchronizes its live setting on login and after changes. Other payloads carry calculation progress, planner labels, exact material and storage totals, and an on-demand crafting graph of up to 512 material nodes, 2048 edges and 512 KiB. Exact pattern counts, registrations and CPU execution state stay on the server.
+Use the same Applied Enhancements build on both sides. Both modes require payload protocol `14` and share the AE2 `CraftingStatus` extension. The server synchronizes its live setting on login and after changes. Other payloads carry calculation progress, planner labels, exact material and storage totals, and an on-demand crafting graph of up to 512 material nodes, 2048 edges and 512 KiB. Exact pattern counts, registrations and CPU execution state stay on the server.
 
 Registration APIs expose immutable snapshots but no unregister or replace operation. Do not register again on world load, screen opening, or every connection. Planner callbacks run in the calculation's context, possibly on worker threads. Schedule UI or world work onto its owning thread.
 

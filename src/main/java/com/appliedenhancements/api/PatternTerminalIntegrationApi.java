@@ -1,7 +1,6 @@
 package com.appliedenhancements.api;
 
 import com.appliedenhancements.AppliedEnhancements;
-import com.appliedenhancements.config.PlannerIntegration;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -16,8 +15,8 @@ import net.minecraft.resources.ResourceLocation;
  * filter and quick-move controls when it inherits the corresponding supported
  * base screen and keeps that family's slot/header layout. Completely custom
  * menus can still use {@link PatternDuplicateApi} and
- * {@link PatternBatchMoveApi#registerMenuHandler} directly. Registrations are
- * retained but no screens are supported when integration is disabled.</p>
+ * {@link PatternBatchMoveApi#registerMenuHandler} directly. Pattern-terminal
+ * integrations operate independently of the AELIS planner toggle.</p>
  */
 public final class PatternTerminalIntegrationApi {
     private static final ConcurrentHashMap<ResourceLocation, Registration>
@@ -64,7 +63,6 @@ public final class PatternTerminalIntegrationApi {
     }
 
     public static boolean supports(String screenClassName, Family family) {
-        if (!PlannerIntegration.enabled()) return false;
         for (Registration registration : REGISTRATIONS) {
             if (registration.family() == family
                     && registration.screenClassName().equals(screenClassName)) {
