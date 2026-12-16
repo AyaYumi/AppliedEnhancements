@@ -44,7 +44,7 @@ final class AelisObservedPatternSemantics {
     }
 
     private static Snapshot capture(IPatternDetails details) {
-        if (details == null) {
+        if (details == null || AelisDynamicPatterns.isDynamicRequestPattern(details)) {
             return null;
         }
         try {

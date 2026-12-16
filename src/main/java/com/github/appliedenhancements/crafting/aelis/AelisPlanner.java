@@ -86,7 +86,7 @@ public final class AelisPlanner {
         }
     }
 
-    public static final class Session {
+    public static final class Session implements AelisDynamicPatterns.FallbackHint {
         private static final Result DISABLED = Result.fallback("integration_disabled", 0, 0, 0, 0, 0, null);
         private final int maxNodes;
         private final long compileBudgetNanos;
@@ -98,6 +98,12 @@ public final class AelisPlanner {
         private String structuralFailure;
         private Throwable structuralError;
         private long compileNanos;
+        private boolean sawDynamicRequestPattern;
+
+        @Override
+        public boolean aelis$sawDynamicRequestPattern() {
+            return sawDynamicRequestPattern;
+        }
 
         public Session(int maxNodes, int compileBudgetMillis,
                 PauseCheckpoint pauseCheckpoint) {
@@ -183,6 +189,7 @@ public final class AelisPlanner {
                             structuralFailure = "internal_compile_exception";
                             structuralError = exception;
                         } finally {
+                            sawDynamicRequestPattern |= compiler.sawDynamicRequestPattern;
                             compileDeadline = compiler.deadline;
                             pausedNanos = saturatedAdd(pausedNanos, compiler.pausedNanos);
                         }
@@ -4378,14 +4385,27 @@ public final class AelisPlanner {
             CraftingSimulationState inventory, long requestedAmount,
             GraphConsumableInput requestInput)
             throws CraftBranchFailure, InterruptedException, Fallback {
-        if (!AelisExecutionPolicy.mayExecuteNativeBoundary(
+        boolean singleDynamicRequest = AelisDynamicPatterns.isSingleDynamicRequestBoundary(node.barrierReason);
+        boolean dynamicRequest = singleDynamicRequest
+                || AelisDynamicPatterns.isDynamicRequestBoundary(node.barrierReason);
+        if (singleDynamicRequest) {
+            if (node.amount <= 0 || requestedAmount <= 0
+                    || node.amount > Long.MAX_VALUE / requestedAmount) {
+                throw new Fallback("native_boundary_work_limit:" + node.barrierReason);
+            }
+        } else if (!AelisExecutionPolicy.mayExecuteNativeBoundary(
                 node.amount, requestedAmount, MAX_LINEAR_NATIVE_BOUNDARY_ITEMS)) {
             throw new Fallback("native_boundary_work_limit:" + node.barrierReason);
         }
         var bridge = requestInput == null
                 ? (AelisCraftingTreeNodeBridge) node.occurrences.get(0)
                 : requestInput.child;
-        bridge.molecularmanipulator$request(inventory, requestedAmount, null);
+        if (dynamicRequest) {
+            AelisDynamicPatterns.clearDynamicRequestProcesses(bridge);
+            bridge.aelis$nativeRequest(inventory, requestedAmount, null);
+        } else {
+            bridge.molecularmanipulator$request(inventory, requestedAmount, null);
+        }
     }
 
     private static boolean tryExecuteReusableContainerBoundary(Node node,
@@ -5962,6 +5982,7 @@ public final class AelisPlanner {
         private long restoredTreeNodes;
         private boolean hasSubstituteInputs;
         private boolean hasReusableInputs;
+        private boolean sawDynamicRequestPattern;
 
         private Compiler(int maxNodes, long deadline, PauseCheckpoint pauseCheckpoint,
                 Set<AEKey> contextSplitKeys, ProgressSink progressSink,
@@ -6422,6 +6443,13 @@ public final class AelisPlanner {
                 return;
             }
 
+            String dynamicBoundary = AelisDynamicPatterns.classifyDynamicRequestBoundary(
+                    craftingService, node.key);
+            if (dynamicBoundary != null) {
+                sawDynamicRequestPattern = true;
+                throw new Barrier(dynamicBoundary);
+            }
+
             nodeBridge.molecularmanipulator$buildChildPatterns();
             List<CraftingTreeProcess> processes = nodeBridge.molecularmanipulator$getProcesses();
             if (processes == null) {
@@ -6750,6 +6778,11 @@ public final class AelisPlanner {
                 if (child.molecularmanipulator$canEmit()) {
                     return false;
                 }
+                if (AelisDynamicPatterns.hasDynamicRequestPattern(
+                        craftingService, child.molecularmanipulator$getWhat())) {
+                    sawDynamicRequestPattern = true;
+                    return false;
+                }
                 child.molecularmanipulator$buildChildPatterns();
                 List<CraftingTreeProcess> processes =
                         child.molecularmanipulator$getProcesses();
@@ -6780,6 +6813,11 @@ public final class AelisPlanner {
             }
             if (canEmit) {
                 return;
+            }
+
+            if (AelisDynamicPatterns.hasDynamicRequestPattern(craftingService, node.key)) {
+                sawDynamicRequestPattern = true;
+                throw new Fallback("dynamic_request_pattern_context");
             }
 
             nodeBridge.molecularmanipulator$buildChildPatterns();
@@ -7180,6 +7218,9 @@ public final class AelisPlanner {
     private static String getPatternBarrierReason(IPatternDetails details) {
         if (details == null) {
             return "missing_pattern_details";
+        }
+        if (AelisDynamicPatterns.isDynamicRequestPattern(details)) {
+            return "dynamic_request_pattern:" + details.getClass().getName();
         }
         if (details.getClass() == AEProcessingPattern.class) {
             return null;
