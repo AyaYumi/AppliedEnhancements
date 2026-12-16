@@ -17,9 +17,12 @@ import appeng.menu.me.crafting.CraftConfirmMenu;
 import com.appliedenhancements.api.AelisCraftingRequest;
 import com.appliedenhancements.api.AelisExactRequest;
 import com.appliedenhancements.ae2.GridPlanningMenu;
+import com.appliedenhancements.network.AelisCyclePreviewPayload;
 import com.appliedenhancements.network.AelisPlanGraphPayload;
 import com.appliedenhancements.network.AelisPlanGraphRequest;
+import com.appliedenhancements.plan.AelisCyclePreview;
 import com.appliedenhancements.plan.AelisPlanGraph;
+import com.appliedenhancements.runtime.AelisCyclePreviewBuilder;
 import com.appliedenhancements.runtime.AelisPlanGraphBuilder;
 import com.appliedenhancements.runtime.CraftingSubmissionScope;
 import com.appliedenhancements.Config;
@@ -65,6 +68,8 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
         com.appliedenhancements.ae2.AelisPlanGraphMenuBridge {
     @Unique private AelisPlanGraph appliedenhancements$planGraph;
     @Unique private AelisPlanGraph appliedenhancements$cachedGraph;
+    @Unique private AelisCyclePreview appliedenhancements$cyclePreview;
+    @Unique private AelisCyclePreview appliedenhancements$cachedCyclePreview;
     @Unique private ICraftingPlan appliedenhancements$graphSource;
     @Unique private appeng.menu.me.crafting.CraftingPlanSummary appliedenhancements$graphBinding;
     @Unique private int appliedenhancements$graphRequest;
@@ -83,11 +88,18 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
     }
 
     @Override
+    public AelisCyclePreview appliedenhancements$getCyclePreview() {
+        if (appliedenhancements$graphBinding != this.plan) return null;
+        return appliedenhancements$cyclePreview;
+    }
+
+    @Override
     public void appliedenhancements$requestPlanGraph() {
         var menu = (CraftConfirmMenu) (Object) this;
         if (!menu.isClientSide() || this.plan == null) return;
         appliedenhancements$graphBinding = this.plan;
         appliedenhancements$planGraph = null;
+        appliedenhancements$cyclePreview = null;
         appliedenhancements$graphAssembly = null;
         appliedenhancements$graphRequest = appliedenhancements$graphRequest == Integer.MAX_VALUE
                 ? 1 : appliedenhancements$graphRequest + 1;
@@ -101,6 +113,15 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
                 && this.plan != null && appliedenhancements$graphBinding == this.plan) {
             appliedenhancements$graphAssembly = null;
             appliedenhancements$planGraph = graph;
+        }
+    }
+
+    @Override
+    public void appliedenhancements$acceptCyclePreview(int request, AelisCyclePreview preview) {
+        var menu = (CraftConfirmMenu) (Object) this;
+        if (menu.isClientSide() && request == appliedenhancements$graphRequest
+                && this.plan != null && appliedenhancements$graphBinding == this.plan) {
+            appliedenhancements$cyclePreview = preview;
         }
     }
 
@@ -134,6 +155,7 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
         if (appliedenhancements$graphSource != this.result) {
             appliedenhancements$graphSource = this.result;
             appliedenhancements$cachedGraph = null;
+            appliedenhancements$cachedCyclePreview = null;
         }
         appliedenhancements$graphData = null;
         appliedenhancements$graphOffset = 0;
@@ -152,6 +174,20 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
             data = null;
             com.appliedenhancements.runtime.AelisPlanningLog.warning("plan_graph",
                     "Could not read the optional crafting dependency graph; original plan retained", unavailable);
+        }
+        if (player.connection.hasChannel(AelisCyclePreviewPayload.TYPE)) {
+            try {
+                if (appliedenhancements$cachedCyclePreview == null) {
+                    appliedenhancements$cachedCyclePreview = AelisCyclePreviewBuilder.build(this.result);
+                }
+                if (!appliedenhancements$cachedCyclePreview.isEmpty()) {
+                    PacketDistributor.sendToPlayer(player, new AelisCyclePreviewPayload(
+                            menu.containerId, request, appliedenhancements$cachedCyclePreview));
+                }
+            } catch (RuntimeException | LinkageError unavailable) {
+                com.appliedenhancements.runtime.AelisPlanningLog.warning("cycle_preview",
+                        "Could not build or send optional cycle preview; dependency graph retained", unavailable);
+            }
         }
         if (data != null) {
             if (!player.connection.hasChannel(AelisPlanGraphPayload.Part.TYPE)
@@ -193,6 +229,7 @@ public abstract class CraftConfirmMenuMixin implements CraftingCalculationProgre
         appliedenhancements$graphData = null;
         appliedenhancements$graphAssembly = null;
         appliedenhancements$cachedGraph = null;
+        appliedenhancements$cachedCyclePreview = null;
         appliedenhancements$graphSource = null;
     }
     @Unique

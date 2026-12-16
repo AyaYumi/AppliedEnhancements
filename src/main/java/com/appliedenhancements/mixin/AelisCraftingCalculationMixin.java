@@ -160,6 +160,10 @@ public abstract class AelisCraftingCalculationMixin implements AelisCalculationA
     @Unique
     private boolean appliedenhancements$exactProbeShortage;
 
+    @Override public ICraftingService aelis$craftingService() {
+        return molecularmanipulator$craftingService;
+    }
+
     @Override
     public boolean aelis$isAelisAdmitted() {
         return appliedenhancements$useAelis;
@@ -479,8 +483,15 @@ public abstract class AelisCraftingCalculationMixin implements AelisCalculationA
         if (exact != null && exact.amount().bitLength() > 63) {
             throw new ArithmeticException("Exact crafting quantity exceeds compatibility range: " + exact.amount());
         }
-        com.github.appliedenhancements.crafting.aelis.AelisCompatibilityExecutor.request(
-                tree, inventory, requestedAmount, containerItems);
+        if (com.github.appliedenhancements.crafting.aelis.AelisDynamicPatterns.requiresNativeFallback(
+                session, result.fallbackReason(), molecularmanipulator$craftingService, tree)) {
+            com.github.appliedenhancements.crafting.aelis.AelisDynamicPatterns
+                    .clearBuiltDynamicRequestProcesses(tree);
+            original.call(tree, inventory, requestedAmount, containerItems);
+        } else {
+            com.github.appliedenhancements.crafting.aelis.AelisCompatibilityExecutor.request(
+                    tree, inventory, requestedAmount, containerItems);
+        }
         molecularmanipulator$calculationPath = AelisCalculationPath.AE2_FALLBACK;
     }
 

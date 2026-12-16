@@ -6,7 +6,7 @@
 
 [中文](README_ZH.md) · [API documentation](docs/API_INTEGRATION.md) · [Configuration](CONFIGURATION.md)
 
-Applied Enhancements **1.2.2** adds crafting, storage and pattern-terminal tools
+Applied Enhancements **1.2.3** adds crafting, storage and pattern-terminal tools
 to AE2 on Minecraft **1.21.1 / NeoForge**. It helps you plan large orders, craft
 recipes that depend on their own outputs, and inspect materials before starting
 a job.
@@ -82,17 +82,21 @@ Orders planned directly by AE2 or an external planner use the original confirmat
 
 ### Material list and crafting tree
 
-Use **Materials** for the complete quantity summary. Switch to **Craft Tree**
-to follow the recipes and their inputs.
+Use **Materials** for the complete quantity summary (right-click any row to locate
+it in the tree). Switch to **Craft Tree** to follow recipes in **Graph**, **Outline**,
+or three-column **Focus** view (large plans switch to Focus automatically above
+`crafting.aelis.tree_focus_auto_threshold`).
 
-- Drag a card to move that item. Drag empty space to pan the canvas.
+- In **Graph** view, drag a card to move it, drag empty space to pan, toggle vertical/horizontal
+  layout, hide stock-satisfied leaf branches, jump to the next missing material, or reset manual
+  moves and folds.
 - Use the mouse wheel or the `−` / `+` controls to zoom. Click the zoom percentage
   to fit the tree in the canvas.
-- Click a pink cycle-group heading to fold or expand it. Arrows show how the
-  group connects to the rest of the plan, including while folded.
-- Click a card to select it. When the window has room, the right-hand panel shows
-  the item, quantity details and direct inputs. Scroll over that panel to read
-  the rest, or click an input to locate its card.
+- Click a pink cycle-group heading to fold or expand it. Cycle groups display catalyst
+  and carrier roles along with borrowed, retained, and shortfall seed quantities.
+- Click a card to select it. Toggle **Details** or widen the window to inspect the item,
+  quantity breakdown, upstream consumers, and direct inputs, and click any entry to jump
+  to its node.
 - Use search and filters to find materials. Press **Enter** in the tree search
   to jump to a match, or **Shift + Enter** to go to the previous one. At low
   zoom the tree shows an overview; click a node to zoom in. Dashed connections

@@ -10,6 +10,7 @@ import com.appliedenhancements.Config;
 import com.appliedenhancements.config.PlannerIntegration;
 import com.appliedenhancements.runtime.CraftingPlannerIntervention;
 import com.appliedenhancements.runtime.ExactRequestScope;
+import com.github.appliedenhancements.crafting.aelis.AelisDynamicPatterns;
 import com.github.appliedenhancements.crafting.aelis.AelisPlanner;
 import com.github.appliedenhancements.integration.ae2.AelisCraftingTreeNodeBridge;
 import com.github.appliedenhancements.integration.ae2.AelisCraftingTreeProcessBridge;
@@ -163,11 +164,16 @@ public interface AelisCraftingPlanner {
     }
 }
 
-final class AelisCraftingPlannerImpl implements AelisCraftingPlanner {
+final class AelisCraftingPlannerImpl implements AelisCraftingPlanner, AelisDynamicPatterns.FallbackHint {
     private static final Result DISABLED_RESULT = fallback("integration_disabled", null);
     static final AelisCraftingPlanner DISABLED = (root, inventory, amount, simulation, missing) -> DISABLED_RESULT;
 
     private final AelisPlanner.Session delegate;
+
+    @Override
+    public boolean aelis$sawDynamicRequestPattern() {
+        return delegate.aelis$sawDynamicRequestPattern();
+    }
 
     AelisCraftingPlannerImpl(
             int maxNodes,
@@ -305,6 +311,7 @@ final class AelisCraftingPlannerImpl implements AelisCraftingPlanner {
             ((AelisCraftingTreeProcessBridge) process)
                     .molecularmanipulator$setPossible(previous == null || previous);
         });
+        AelisDynamicPatterns.clearBuiltDynamicRequestProcesses(root);
     }
 
     private static void visitBuiltProcesses(

@@ -1,6 +1,8 @@
 package com.github.appliedenhancements.crafting.aelis;
 
 import appeng.api.config.Actionable;
+import appeng.api.crafting.IPatternDetails;
+import appeng.api.networking.crafting.ICraftingService;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.crafting.CraftBranchFailure;
@@ -28,6 +30,7 @@ import java.util.Map;
 /** Depth-first execution of AE2's occurrence tree with a single disposable inventory per request. */
 public final class AelisCompatibilityExecutor {
     private final CraftingCalculation job;
+    private final ICraftingService craftingService;
     private final Inventory inventory;
     private final KeyCounter missing = new KeyCounter();
     private final ArrayDeque<Frame> stack = new ArrayDeque<>();
@@ -35,6 +38,7 @@ public final class AelisCompatibilityExecutor {
 
     private AelisCompatibilityExecutor(CraftingCalculation job, CraftingSimulationState parent) {
         this.job = job;
+        this.craftingService = job instanceof AelisTreeTraversal.Calculation calc ? calc.aelis$craftingService() : null;
         this.inventory = new Inventory(parent);
     }
 
@@ -90,7 +94,7 @@ public final class AelisCompatibilityExecutor {
     }
 
     private interface Frame {
-        void step(AelisCompatibilityExecutor executor) throws CraftBranchFailure;
+        void step(AelisCompatibilityExecutor executor) throws CraftBranchFailure, InterruptedException;
     }
 
     private static final class NodeFrame implements Frame {
@@ -116,14 +120,26 @@ public final class AelisCompatibilityExecutor {
             if (key != null) returns.set(key, Math.addExact(returns.get(key), times));
         }
 
-        @Override public void step(AelisCompatibilityExecutor e) throws CraftBranchFailure {
+        @Override public void step(AelisCompatibilityExecutor e) throws CraftBranchFailure, InterruptedException {
             var inv = e.inventory;
             if (candidates == null) {
                 long amount = node.molecularmanipulator$getAmount();
                 long requested = remaining;
+                if (AelisDynamicPatterns.hasDynamicRequestPattern(e.craftingService, key)) {
+                    AelisDynamicPatterns.clearDynamicRequestProcesses(node);
+                    node.aelis$nativeRequest(inv, remaining, returns);
+                    e.stack.pop();
+                    return;
+                }
                 inv.account(() -> inv.addStackBytes(key, amount, requested));
+                if (amount == 0) {
+                    addReturn(key, remaining);
+                    e.stack.pop();
+                    return;
+                }
                 for (var template : node.molecularmanipulator$getValidItemTemplates(inv)) {
-                    if (template.amount() <= 0) throw new IllegalArgumentException("Non-positive crafting template amount");
+                    if (template.amount() < 0) throw new IllegalArgumentException("Non-positive crafting template amount");
+                    if (template.amount() == 0) continue;
                     long wholeTemplates = Math.min(remaining, Long.MAX_VALUE / template.amount());
                     long taken = CraftingCpuHelper.extractTemplates(inv, template, wholeTemplates);
                     addReturn(template.key(), taken);
@@ -296,6 +312,14 @@ public final class AelisCompatibilityExecutor {
                 remember(key, stock);
             }
             super.insert(key, amount, mode);
+        }
+
+        @Override public void addCrafting(IPatternDetails details, long count) {
+            account(() -> super.addCrafting(details, count));
+        }
+
+        @Override public void emitItems(AEKey what, long amount) {
+            account(() -> super.emitItems(what, amount));
         }
     }
 }

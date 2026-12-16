@@ -50,6 +50,7 @@ public final class AelisTreeTraversal {
         void aelis$compatibilityStep() throws InterruptedException;
         Set<AEKey> aelis$patternMisses(ICraftingService service);
         boolean aelis$mayHaveTearCard(Object network, BooleanSupplier inspectProviders);
+        default ICraftingService aelis$craftingService() { return null; }
     }
 
     /** Immutable binary hash trie. Insertions copy at most one branch per differing hash bit. */
