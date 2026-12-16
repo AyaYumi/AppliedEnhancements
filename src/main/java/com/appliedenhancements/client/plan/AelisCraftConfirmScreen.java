@@ -11,19 +11,21 @@ import net.minecraft.client.gui.components.Button;
 import appeng.menu.me.crafting.CraftingPlanSummary;
 import com.appliedenhancements.AppliedEnhancements;
 import com.appliedenhancements.Config;
-import com.appliedenhancements.ae2.ForceCraftingMenuBridge;
 import com.appliedenhancements.ae2.AelisPlanGraphMenuBridge;
+import com.appliedenhancements.ae2.ForceCraftingMenuBridge;
+import com.appliedenhancements.client.CraftingPathPresentation;
 import com.appliedenhancements.client.CraftingPlanAmountFormatter;
 import com.appliedenhancements.client.CraftingStorageFormatter;
 import com.appliedenhancements.mixin.WidgetContainerAccessor;
-import com.appliedenhancements.client.CraftingPathPresentation;
 import com.appliedenhancements.network.ServerConfigSyncState;
+import com.appliedenhancements.plan.AelisCyclePreview;
 import com.appliedenhancements.plan.AelisPlanGraph;
-import com.github.appliedenhancements.integration.ae2.CraftingCalculationProgressMenuBridge;
-import com.github.appliedenhancements.integration.ae2.AelisCalculationPathMenuBridge;
 import com.github.appliedenhancements.integration.ae2.AelisCalculationPath;
+import com.github.appliedenhancements.integration.ae2.AelisCalculationPathMenuBridge;
+import com.github.appliedenhancements.integration.ae2.CraftingCalculationProgressMenuBridge;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -60,7 +62,7 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
     private static final int MISSING_BACKGROUND_HOVER = 0xFFF1D4D9;
     private static final int GRAPH_TOP = 122;
     private static final int GRAPH_CONTROL_HEIGHT = 16;
-    private static final int GRAPH_ZOOM_WIDTH = 91;
+    private static final int GRAPH_ZOOM_WIDTH = 74;
     private static final int GRAPH_LEFT = 14;
     private static final int GRAPH_INSPECTOR_GAP = 6;
     private static final String PREFIX = "gui.appliedenhancements.plan.";
@@ -83,6 +85,13 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
     private boolean draggingScroll;
     private boolean cyclicColumn;
     private View view = View.LIST;
+    private TreeMode treeMode = TreeMode.GRAPH;
+    private AelisGraphLayout.Orientation graphOrientation = AelisGraphLayout.Orientation.VERTICAL;
+    private boolean hideStoredBranches;
+    private boolean compactInspectorOpen;
+    private boolean fullscreenInspectorOpen = true;
+    private boolean autoFocusedGraph;
+    private AEKey pendingLocateKey;
     private AelisPlanGraph graph;
     private AelisGraphLayout.Drawing graphDrawing;
     private AelisGraphScene graphScene;
@@ -95,33 +104,55 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
     private Map<Integer, AelisPlanRows.Row<AEKey>> graphRows = Map.of();
     private List<Integer> graphSearchResults = List.of();
     private Set<Integer> graphMatches = Set.of();
+    private List<Integer> graphMissingNodes = List.of();
+    private int graphMissingCursor = -1;
     private int graphMatchIndex;
     private boolean hasMissing;
     private int selectedGraphNode = -1;
     private int graphDetailScroll;
+    private List<AelisPlanGraph.Edge> graphConsumers = List.of();
     private List<AelisPlanGraph.Edge> graphDetails = List.of();
     private List<FormattedCharSequence> graphHintLines = List.of();
     private AelisPlanLayout.GraphArea graphArea;
     private final AelisGraphViewport graphViewport = new AelisGraphViewport();
     private final Set<Integer> collapsedGraphGroups = new HashSet<>();
+    private final Set<Integer> foldedGraphNodes = new HashSet<>();
     private final AelisGraphInteraction graphInteraction = new AelisGraphInteraction(AelisGraphLayout.CYCLE_SIDE_INSET);
     private boolean draggingGraph;
+    private boolean draggingMinimap;
     private double graphLastX;
     private double graphLastY;
+    private int lastClickedGraphNode = -1;
+    private long lastClickedGraphTime;
+    private final Set<Integer> outlineExpanded = new HashSet<>();
+    private List<AelisGraphOutline.Entry> outlineEntries = List.of();
+    private int outlineScroll;
+    private int lastClickedOutlineRow = -1;
+    private long lastClickedOutlineTime;
+    private final AelisGraphFocus.State focusState = new AelisGraphFocus.State();
+    private AelisCyclePreview cyclePreview;
+    private AelisGraphCycleRoles graphCycleRoles = AelisGraphCycleRoles.EMPTY;
+    private final List<ToolbarChip> toolbarChips = new ArrayList<>();
     private PlanButton viewToggle;
     private PlanButton fullscreenToggle;
     private boolean graphFullscreen;
     private final Map<AbstractWidget, Boolean> planControlVisibility = new LinkedHashMap<>();
 
     private enum View { LIST, TREE }
+    private enum TreeMode { GRAPH, OUTLINE, FOCUS }
     private record GraphView(AelisGraphLayout.Drawing drawing, AelisGraphScene scene) {}
+    private record ToolbarChip(int x, int y, int width, int height, Component label, Component tooltip,
+            boolean active, int tone, Runnable action) {
+        static final int TONE_DEFAULT = 0, TONE_AMBER = 1;
+        boolean contains(double mx, double my) {
+            return mx >= x && mx < x + width && my >= y && my < y + height;
+        }
+    }
 
     public AelisCraftConfirmScreen(CraftConfirmScreen original, Inventory inventory) {
         super(original.getMenu(), inventory, tr("title"),
                 StyleManager.loadStyleDoc("/screens/appliedenhancements/aelis_craft_confirm.json"));
         this.original = original;
-        // The superclass retains its private controls for status/error updates. They are not rendered
-        // or wired to input in this view. The original instance remains completely untouched.
         var access = (WidgetContainerAccessor) widgets;
         access.appliedenhancements$getWidgets().clear();
         access.appliedenhancements$getCompositeWidgets().clear();
@@ -139,7 +170,6 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         imageWidth = layout.width();
         imageHeight = layout.height();
         super.init();
-        // Very large GUI scales can become narrower than a four-column table. Preserve usability.
         if (!layout.usable()) {
             AelisPlanScreenEvents.showOriginal(this, original);
             return;
@@ -200,6 +230,10 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         positionGraph(fullscreen);
     }
 
+    private boolean fullscreenTwoRowToolbar() {
+        return graphFullscreen && imageHeight >= 250;
+    }
+
     private void updateGraphLayout() {
         layout = graphFullscreen ? AelisPlanLayout.fullscreen(width, height) : AelisPlanLayout.fit(width, height);
         imageWidth = layout.width();
@@ -211,28 +245,54 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         Component label = tr(graphFullscreen ? "tree.exit_fullscreen" : "tree.fullscreen");
         fullscreenToggle.setMessage(label);
         fullscreenToggle.setTooltip(Tooltip.create(tr(graphFullscreen ? "tree.exit_fullscreen_tip" : "tree.fullscreen_tip")));
-        fullscreenToggle.setWidth(Math.max(40, font.width(label) + 12));
-        fullscreenToggle.setPosition(leftPos + graphRight() - 8 - fullscreenToggle.getWidth(),
+        fullscreenToggle.setWidth(Math.max(38, font.width(label) + 10));
+        fullscreenToggle.setPosition(leftPos + graphRight() - 4 - fullscreenToggle.getWidth(),
                 topPos + graphControlsTop());
         fullscreenToggle.visible = view == View.TREE;
         if (graphFullscreen) {
-            int searchLeft = graphHelpLeft() + font.width(tr("tree.help")) + 10;
-            int available = graphZoomRight() - GRAPH_ZOOM_WIDTH - searchLeft - 6;
+            int searchRight = (treeMode == TreeMode.GRAPH ? graphZoomRight() - GRAPH_ZOOM_WIDTH : graphZoomRight()) - 6;
+            int minLeft = graphModeRightEstimate() + 8;
+            int available = searchRight - minLeft;
             search.visible = available >= 54;
             if (search.visible) {
-                search.setPosition(leftPos + searchLeft, topPos + graphControlsTop());
-                search.setWidth(Math.min(140, available));
+                int sw = Math.min(156, available);
+                search.setPosition(leftPos + searchRight - sw, topPos + graphControlsTop());
+                search.setWidth(sw);
             }
         } else {
             search.visible = compactSearchVisible;
             search.setPosition(compactSearchX, compactSearchY);
             search.setWidth(compactSearchWidth);
         }
+        rebuildToolbarChips();
+    }
+
+    private int graphModeRightEstimate() {
+        int x = graphFullscreen && imageWidth >= 460 ? 24 + font.width(tr("view.tree")) : 18;
+        for (var mode : TreeMode.values()) {
+            x += Math.max(26, font.width(modeLabel(mode)) + 8) + 2;
+        }
+        return x;
+    }
+
+    private void acceptCyclePreview(AelisCyclePreview next) {
+        if (next == cyclePreview) return;
+        cyclePreview = next;
+        rebuildCycleRoles();
+        if (graph != null) {
+            graphCards.clear();
+            graphStyle.invalidate();
+            rebuildGraphView(true);
+        }
+    }
+
+    private void rebuildCycleRoles() {
+        graphCycleRoles = graph == null ? AelisGraphCycleRoles.EMPTY
+                : AelisGraphCycleRoles.analyze(graph, cyclePreview);
     }
 
     private void updateControlVisibility() {
         if (graphFullscreen) {
-            // FTB's sidebar and other addons add widgets after this screen's init() has returned.
             for (var child : children()) {
                 if (child instanceof AbstractWidget widget && widget != fullscreenToggle && widget != search) {
                     planControlVisibility.putIfAbsent(widget, widget.visible);
@@ -245,17 +305,22 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         }
     }
 
-    private int graphCanvasTop() { return graphFullscreen ? 36 : GRAPH_TOP; }
+    private int graphCanvasTop() {
+        if (!graphFullscreen) return GRAPH_TOP;
+        return fullscreenTwoRowToolbar() ? 48 : 30;
+    }
 
-    private int graphToolbarTop() { return graphFullscreen ? 7 : 98; }
+    private int graphToolbarTop() { return graphFullscreen ? 6 : 98; }
 
     private int graphControlsTop() {
-        return graphToolbarTop() + (graphCanvasTop() - graphToolbarTop() - GRAPH_CONTROL_HEIGHT) / 2;
+        return graphFullscreen ? 9 : graphToolbarTop() + (GRAPH_TOP - graphToolbarTop() - GRAPH_CONTROL_HEIGHT) / 2;
     }
+
+    private int graphSecondRowTop() { return 28; }
 
     private int graphControlsTextY() { return graphControlsTop() + (GRAPH_CONTROL_HEIGHT - font.lineHeight + 1) / 2; }
 
-    private int graphPanelBottom() { return graphFullscreen ? imageHeight - 8 : layout.footerTop() - 4; }
+    private int graphPanelBottom() { return graphFullscreen ? imageHeight - 6 : layout.footerTop() - 4; }
 
     private int graphZoomRight() { return fullscreenToggle.getX() - leftPos - 4; }
 
@@ -266,8 +331,30 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         updateViewToggle();
         if (view == View.TREE && menu instanceof AelisPlanGraphMenuBridge bridge) {
             acceptGraph(bridge.appliedenhancements$getPlanGraph());
+            acceptCyclePreview(bridge.appliedenhancements$getCyclePreview());
             if (graph == null) bridge.appliedenhancements$requestPlanGraph();
         }
+        rebuildToolbarChips();
+    }
+
+    private void setTreeMode(TreeMode next, boolean manual) {
+        if (treeMode == next && !manual) return;
+        stopGraphDrag();
+        if (manual) autoFocusedGraph = false;
+        treeMode = next;
+        if (treeMode == TreeMode.OUTLINE) {
+            rebuildOutline();
+            scrollToOutlineNode(selectedGraphNode);
+        } else if (treeMode == TreeMode.FOCUS && selectedGraphNode >= 0) {
+            focusState.visit(selectedGraphNode);
+        } else if (treeMode == TreeMode.GRAPH && graphScene != null) {
+            if (selectedGraphNode >= 0 && graphScene.box(selectedGraphNode) != null) {
+                focusGraphNode(selectedGraphNode);
+            } else {
+                positionGraph(graphFullscreen);
+            }
+        }
+        updateGraphLayout();
     }
 
     private void updateViewToggle() {
@@ -283,6 +370,7 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         stopGraphDrag();
         graphInteraction.clear();
         collapsedGraphGroups.clear();
+        foldedGraphNodes.clear();
         graphViewport.reset();
         graphDrawing = null;
         graphScene = null;
@@ -290,17 +378,53 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         locateWhenReady = -1;
         graph = next;
         graphLayoutFailed = false;
+        autoFocusedGraph = false;
         selectedGraphNode = graph == null ? -1 : graph.root();
+        graphConsumers = List.of();
         graphDetails = List.of();
         graphDetailScroll = 0;
-        updateGraphHint();
+        outlineScroll = 0;
+        outlineExpanded.clear();
+        outlineEntries = List.of();
+        focusState.reset(selectedGraphNode);
+        rebuildCycleRoles();
         rebuildGraphMaterials();
+        if (graph != null) {
+            outlineExpanded.addAll(AelisGraphOutline.defaultExpanded(graph, graphRows));
+            int threshold = Config.TREE_FOCUS_AUTO_THRESHOLD.get();
+            if (threshold > 0 && graph.keys().size() >= threshold) {
+                treeMode = TreeMode.FOCUS;
+                autoFocusedGraph = true;
+            } else {
+                treeMode = TreeMode.GRAPH;
+            }
+        }
+        updateGraphHint();
         updateGraphMatches();
-        if (graph != null) rebuildGraphView(true);
+        rebuildOutline();
+        if (graph != null) {
+            rebuildGraphView(true);
+            if (pendingLocateKey != null) {
+                var targetKey = pendingLocateKey;
+                pendingLocateKey = null;
+                int node = findNodeByKey(targetKey);
+                if (node >= 0) locateNodeAcrossModes(node);
+            }
+        }
+        updateGraphLayout();
+    }
+
+    private int findNodeByKey(AEKey key) {
+        if (graph == null || key == null) return -1;
+        for (int i = 0; i < graph.keys().size(); i++) {
+            if (graph.keys().get(i).equals(key)) return i;
+        }
+        return -1;
     }
 
     private void stopGraphDrag() {
         draggingGraph = false;
+        draggingMinimap = false;
         graphInteraction.release();
         if (movedGraphNode) {
             movedGraphNode = false;
@@ -318,13 +442,11 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
             switchToScreen(original);
             return;
         }
-        super.updateBeforeRender(); // Includes AE2's CraftErrorScreen and retry/replan behavior.
+        super.updateBeforeRender();
         if (minecraft.screen != this || start == null) return;
         if (graphFullscreen) updateControlVisibility();
         var plan = menu.getPlan();
         var bridge = (AelisCalculationPathMenuBridge) menu;
-        // Keep the same view while the initial plan or a replan is being calculated.
-        // The default path is AE2_NATIVE until result metadata arrives, so inspect it only with a plan.
         if (plan != null && !bridge.molecularmanipulator$getCalculationPath().isAelisAttempt()) {
             switchToScreen(original);
             return;
@@ -339,6 +461,7 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
                 refreshFilter();
             }
             acceptGraph(null);
+            acceptCyclePreview(null);
             start.active = cpu.active = bookmark.active = viewToggle.active = false;
             start.setMessage(tr("start"));
             start.setTooltip(Tooltip.create(status()));
@@ -362,9 +485,14 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
             var nextGraph = graphBridge.appliedenhancements$getPlanGraph();
             if (nextGraph == null && (graph != null || changed)) {
                 acceptGraph(null);
+                acceptCyclePreview(null);
                 graphBridge.appliedenhancements$requestPlanGraph();
             } else if (nextGraph != null && nextGraph != graph) {
                 acceptGraph(nextGraph);
+            }
+            var nextCycle = graphBridge.appliedenhancements$getCyclePreview();
+            if (nextCycle != cyclePreview) {
+                acceptCyclePreview(nextCycle);
             }
         }
         finishGraphView();
@@ -417,26 +545,44 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
     private void rebuildGraphMaterials() {
         graphCards.clear();
         graphStyle.invalidate();
+        graphMissingCursor = -1;
         if (graph == null) {
             graphRows = Map.of();
+            graphMissingNodes = List.of();
             return;
         }
         var byKey = new HashMap<AEKey, AelisPlanRows.Row<AEKey>>();
         for (var row : rows) byKey.put(row.key(), row);
         var materials = new HashMap<Integer, AelisPlanRows.Row<AEKey>>();
+        var missingList = new ArrayList<Integer>();
         for (int i = 0; i < graph.keys().size(); i++) {
             var key = graph.keys().get(i);
             var row = byKey.get(key);
             if (row == null) row = new AelisPlanRows.Row<>(key, AEKeyRendering.getDisplayName(key).getString(),
                     key.toString(), BigInteger.ZERO, BigInteger.ZERO, BigInteger.ZERO, BigInteger.ZERO);
             materials.put(i, row);
+            if (row.missing().signum() > 0) missingList.add(i);
         }
         graphRows = Map.copyOf(materials);
+        graphMissingNodes = List.copyOf(missingList);
+    }
+
+    private Set<Integer> satisfiedNodes() {
+        if (!hideStoredBranches || graph == null) return Set.of();
+        var set = new HashSet<Integer>();
+        for (var entry : graphRows.entrySet()) {
+            var r = entry.getValue();
+            if (r.missing().signum() == 0 && r.craft().signum() == 0 && r.cyclic().signum() == 0
+                    && r.stored().signum() > 0) {
+                set.add(entry.getKey());
+            }
+        }
+        return set;
     }
 
     private AelisGraphStyle.Card graphCard(int node) {
         return graphCards.computeIfAbsent(node, i -> AelisGraphStyle.card(font, graphRows.get(i),
-                i == graph.root(), largeGraph()));
+                i == graph.root(), largeGraph(), graphCycleRoles.role(i)));
     }
 
     private void updateGraphMatches() {
@@ -457,25 +603,42 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         graphMatches = Set.copyOf(matching);
     }
 
+    private void rebuildOutline() {
+        if (graph == null) {
+            outlineEntries = List.of();
+            return;
+        }
+        var matches = query.isBlank() && filter == AelisPlanRows.Filter.ALL ? null : graphMatches;
+        outlineEntries = AelisGraphOutline.buildEntries(graph, outlineExpanded, matches, satisfiedNodes(), graphRows);
+    }
+
     private void rebuildGraphView(boolean layoutChanged) {
         var source = graph;
         if (source == null) return;
         var positions = graphInteraction.snapshot();
         var previous = layoutChanged ? null : graphDrawing;
-        var folded = Set.copyOf(collapsedGraphGroups);
+        var foldedCycles = Set.copyOf(collapsedGraphGroups);
+        var foldedNodes = Set.copyOf(foldedGraphNodes);
+        var satisfied = satisfiedNodes();
+        var orientation = graphOrientation;
+        var roles = graphCycleRoles;
         if (largeGraph()) {
-            // Uniform cards let layout run without touching the font or renderer. Keep the full map
-            // stable during search; results lead to a node without pruning away unrelated branches.
             pendingGraphView = CompletableFuture.supplyAsync(() -> {
-                var drawing = previous == null ? AelisGraphLayout.buildCentered(source, null, folded, Map.of()) : previous;
-                return new GraphView(drawing, new AelisGraphScene(source, drawing, positions));
+                var drawing = previous == null
+                        ? AelisGraphLayout.buildTree(source, null, foldedCycles, foldedNodes, satisfied,
+                                Map.of(), orientation, roles)
+                        : previous;
+                return new GraphView(drawing, new AelisGraphScene(source, drawing, positions, roles));
             }, Util.backgroundExecutor());
         } else {
             var sizes = new HashMap<Integer, AelisGraphLayout.NodeSize>();
             if (previous == null) for (int i = 0; i < source.keys().size(); i++) sizes.put(i, graphCard(i).size());
             var matches = query.isBlank() && filter == AelisPlanRows.Filter.ALL ? null : graphMatches;
-            var drawing = previous == null ? AelisGraphLayout.buildCentered(source, matches, folded, sizes) : previous;
-            applyGraphView(new GraphView(drawing, new AelisGraphScene(source, drawing, positions)));
+            var drawing = previous == null
+                    ? AelisGraphLayout.buildTree(source, matches, foldedCycles, foldedNodes, satisfied,
+                            sizes, orientation, roles)
+                    : previous;
+            applyGraphView(new GraphView(drawing, new AelisGraphScene(source, drawing, positions, roles)));
         }
     }
 
@@ -497,7 +660,7 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         boolean initial = graphScene == null;
         graphDrawing = next.drawing();
         graphScene = next.scene();
-        graphDetails = graphScene.providerEdges(selectedGraphNode);
+        refreshSelectedLinks();
         if (initial) positionGraph(graphFullscreen);
         else graphViewport.allowFit(Math.min(graphViewport.zoom(), graphFitScale(graphScene.bounds())));
         if (locateWhenReady >= 0) {
@@ -510,12 +673,49 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
     private void selectGraphNode(int node) {
         selectedGraphNode = node;
         graphDetailScroll = 0;
-        graphDetails = graphScene == null ? List.of() : graphScene.providerEdges(node);
+        refreshSelectedLinks();
+        if (treeMode == TreeMode.FOCUS && node >= 0) {
+            focusState.visit(node);
+        }
+    }
+
+    private void refreshSelectedLinks() {
+        if (graphScene == null || selectedGraphNode < 0) {
+            graphConsumers = List.of();
+            graphDetails = List.of();
+            return;
+        }
+        graphConsumers = sortedEdges(graphScene.consumerEdges(selectedGraphNode), true);
+        graphDetails = sortedEdges(graphScene.providerEdges(selectedGraphNode), false);
+    }
+
+    private List<AelisPlanGraph.Edge> sortedEdges(List<AelisPlanGraph.Edge> edges, boolean upstream) {
+        if (edges.size() <= 1) return edges;
+        var copy = new ArrayList<>(edges);
+        copy.sort(Comparator.<AelisPlanGraph.Edge>comparingInt(e -> {
+            var r = graphRows.get(upstream ? e.consumer() : e.input());
+            if (r == null) return 4;
+            if (r.missing().signum() > 0) return 0;
+            if (r.cyclic().signum() > 0) return 1;
+            if (r.craft().signum() > 0) return 2;
+            if (r.stored().signum() > 0) return 3;
+            return 4;
+        }).thenComparing(AelisPlanGraph.Edge::alternative)
+          .thenComparingInt(e -> upstream ? e.consumer() : e.input()));
+        return List.copyOf(copy);
     }
 
     private void updateGraphHint() {
-        Component hint = graph != null && !graph.complete() ? tr("tree.truncated")
-                : graphFullscreen ? graphLegend() : tr("tree.hint");
+        Component hint;
+        if (graph != null && !graph.complete()) {
+            hint = tr("tree.truncated");
+        } else if (autoFocusedGraph && treeMode == TreeMode.FOCUS && graph != null) {
+            hint = tr("tree.auto_focus_notice", graph.keys().size());
+        } else if (graphFullscreen) {
+            hint = graphLegend();
+        } else {
+            hint = tr("tree.hint");
+        }
         graphHintLines = font.split(hint, Math.max(1, layout.tableRight() - 26));
         graphArea = layout.graphArea(graphCanvasTop(), graphHintLines.size(), font.lineHeight, graphFullscreen);
     }
@@ -526,7 +726,8 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
                 .append(tr("tree.node_craft").withStyle(style -> style.withColor(AelisGraphStyle.BLUE & 0xFFFFFF))).append("  ·  ")
                 .append(tr("tree.node_stored").withStyle(style -> style.withColor(AelisGraphStyle.GREEN & 0xFFFFFF))).append("  ·  ")
                 .append(tr("tree.node_missing").withStyle(style -> style.withColor(AelisGraphStyle.AMBER & 0xFFFFFF))).append("  ·  ")
-                .append(tr("tree.node_cyclic").withStyle(style -> style.withColor(AelisGraphStyle.PINK & 0xFFFFFF))).append("  ·  ")
+                .append(tr("tree.cycle.main_badge").withStyle(style -> style.withColor(AelisGraphStyle.PINK & 0xFFFFFF))).append("  ·  ")
+                .append(tr("tree.cycle.catalyst_badge").withStyle(style -> style.withColor(AelisGraphStyle.CATALYST & 0xFFFFFF))).append("  ·  ")
                 .append(tr("tree.alternative"));
     }
 
@@ -536,13 +737,23 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
 
     private int graphRight() { return layout.tableRight() - 2; }
 
+    private boolean inspectorCanFit() {
+        return graphRight() - GRAPH_LEFT >= (graphFullscreen ? 280 : 284)
+                && graphCanvasBottom() - graphCanvasTop() >= 92;
+    }
+
+    private boolean isInspectorWanted() {
+        return graphFullscreen ? fullscreenInspectorOpen : compactInspectorOpen;
+    }
+
     private boolean hasGraphInspector() {
-        return graphDrawing != null && !graphDrawing.groups().isEmpty() && graphRows.containsKey(selectedGraphNode)
-                && graphRight() - GRAPH_LEFT >= (graphFullscreen ? 280 : 294) && graphCanvasBottom() - graphCanvasTop() >= 92;
+        return treeMode == TreeMode.GRAPH && isInspectorWanted()
+                && graphDrawing != null && !graphDrawing.groups().isEmpty()
+                && graphRows.containsKey(selectedGraphNode) && inspectorCanFit();
     }
 
     private int graphCanvasRight() {
-        int inspector = graphFullscreen ? net.minecraft.util.Mth.clamp((graphRight() - GRAPH_LEFT) * 29 / 100, 146, 218) : 126;
+        int inspector = graphFullscreen ? net.minecraft.util.Mth.clamp((graphRight() - GRAPH_LEFT) * 28 / 100, 148, 220) : 128;
         return graphRight() - (hasGraphInspector() ? inspector + GRAPH_INSPECTOR_GAP : 0);
     }
 
@@ -574,47 +785,318 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
             if (target == null) target = bounds;
             double zoom = Math.min(.85, Math.min((canvasWidth - 12) / target.width(),
                     (canvasHeight - 10) / target.height()));
-            graphViewport.place(Math.max(Math.min(.85, scale), zoom), graphCenterX(), 6,
-                    target.x() + target.width() / 2, target.y());
+            double clamped = Math.max(Math.min(.85, scale), zoom);
+            if (graphOrientation == AelisGraphLayout.Orientation.HORIZONTAL) {
+                graphViewport.place(clamped, GRAPH_LEFT + 10, graphCenterY(),
+                        target.x(), target.y() + target.height() / 2);
+            } else {
+                graphViewport.place(clamped, graphCenterX(), 6,
+                        target.x() + target.width() / 2, target.y());
+            }
         }
     }
 
-    private int graphHelpLeft() { return graphFullscreen ? 26 + font.width(tr("view.tree")) : 18; }
+    private static Component modeLabel(TreeMode mode) {
+        return tr("tree.mode." + mode.name().toLowerCase(Locale.ROOT));
+    }
 
-    private boolean inGraphHelp(double mx, double my) {
-        return (graphFullscreen || !graphArea.inlineHint()) && mx >= leftPos + graphHelpLeft()
-                && mx < leftPos + graphHelpLeft() + font.width(tr("tree.help"))
-                && my >= topPos + graphControlsTop() && my < topPos + graphControlsTop() + GRAPH_CONTROL_HEIGHT;
+    private static Component modeTooltip(TreeMode mode) {
+        return tr("tree.mode." + mode.name().toLowerCase(Locale.ROOT) + "_tip");
+    }
+
+    private void rebuildToolbarChips() {
+        toolbarChips.clear();
+        if (view != View.TREE || fullscreenToggle == null) return;
+        int row1Y = graphControlsTop();
+        int row1MaxX = (treeMode == TreeMode.GRAPH ? graphZoomRight() - GRAPH_ZOOM_WIDTH : graphZoomRight()) - 4;
+        if (graphFullscreen && search != null && search.visible) {
+            row1MaxX = Math.min(row1MaxX, search.getX() - leftPos - 6);
+        }
+        int x = graphFullscreen && imageWidth >= 460 ? 24 + font.width(tr("view.tree")) : 16;
+
+        // 1. Mode pills: Graph | Outline | Focus.
+        for (var mode : TreeMode.values()) {
+            var lbl = modeLabel(mode);
+            int w = Math.max(26, font.width(lbl) + 8);
+            if (x + w > row1MaxX) break;
+            var m = mode;
+            toolbarChips.add(new ToolbarChip(x, row1Y, w, GRAPH_CONTROL_HEIGHT, lbl, modeTooltip(mode),
+                    treeMode == mode, ToolbarChip.TONE_DEFAULT, () -> setTreeMode(m, true)));
+            x += w + 2;
+        }
+
+        if (fullscreenTwoRowToolbar()) {
+            // Row 2 in fullscreen: filter chips + mode actions.
+            int rx = 16;
+            int ry = graphSecondRowTop();
+            int rMax = graphRight() - 4;
+            for (var value : AelisPlanRows.Filter.values()) {
+                var lbl = tr("filter." + value.name().toLowerCase(Locale.ROOT));
+                int w = Math.max(28, font.width(lbl) + 10);
+                if (rx + w > rMax) break;
+                var f = value;
+                toolbarChips.add(new ToolbarChip(rx, ry, w, GRAPH_CONTROL_HEIGHT, lbl, null,
+                        filter == value, value == AelisPlanRows.Filter.MISSING && hasMissing
+                                ? ToolbarChip.TONE_AMBER : ToolbarChip.TONE_DEFAULT,
+                        () -> { filter = f; refreshFilter(); rebuildToolbarChips(); }));
+                rx += w + 3;
+            }
+            rx += 4;
+            addModeActionChips(rx, ry, rMax);
+        } else {
+            // Compact mode (or single-row fullscreen): place high-priority mode actions right after mode pills.
+            x += 4;
+            addModeActionChips(x, row1Y, row1MaxX);
+        }
+    }
+
+    private void addModeActionChips(int startX, int y, int maxX) {
+        int x = startX;
+        if (treeMode == TreeMode.GRAPH) {
+            boolean horiz = graphOrientation == AelisGraphLayout.Orientation.HORIZONTAL;
+            var dirLbl = Component.literal(horiz ? "→" : "↓");
+            int dirW = 18;
+            if (x + dirW <= maxX) {
+                toolbarChips.add(new ToolbarChip(x, y, dirW, GRAPH_CONTROL_HEIGHT, dirLbl,
+                        tr(horiz ? "tree.orientation.horizontal_tip" : "tree.orientation.vertical_tip"),
+                        horiz, ToolbarChip.TONE_DEFAULT, this::toggleGraphOrientation));
+                x += dirW + 3;
+            }
+            if (inspectorCanFit()) {
+                var infoLbl = tr("tree.inspector_toggle");
+                int infoW = Math.max(26, font.width(infoLbl) + 8);
+                if (x + infoW <= maxX) {
+                    toolbarChips.add(new ToolbarChip(x, y, infoW, GRAPH_CONTROL_HEIGHT, infoLbl,
+                            tr("tree.inspector_toggle_tip"), isInspectorWanted(), ToolbarChip.TONE_DEFAULT, this::toggleInspector));
+                    x += infoW + 3;
+                }
+            }
+            var stockLbl = tr("tree.hide_stored");
+            int stockW = Math.max(30, font.width(stockLbl) + 8);
+            if (x + stockW <= maxX) {
+                toolbarChips.add(new ToolbarChip(x, y, stockW, GRAPH_CONTROL_HEIGHT, stockLbl,
+                        tr("tree.hide_stored_tip"), hideStoredBranches, ToolbarChip.TONE_DEFAULT, this::toggleHideStored));
+                x += stockW + 3;
+            }
+            if (!graphMissingNodes.isEmpty()) {
+                var missLbl = tr("tree.next_missing");
+                int missW = Math.max(28, font.width(missLbl) + 8);
+                if (x + missW <= maxX) {
+                    toolbarChips.add(new ToolbarChip(x, y, missW, GRAPH_CONTROL_HEIGHT, missLbl,
+                            tr("tree.next_missing_tip"), false, ToolbarChip.TONE_AMBER, this::jumpNextMissing));
+                    x += missW + 3;
+                }
+            }
+            if (graphFullscreen || !foldedGraphNodes.isEmpty() || !collapsedGraphGroups.isEmpty()) {
+                var resetLbl = tr("tree.reset_layout");
+                int resetW = Math.max(28, font.width(resetLbl) + 8);
+                if (x + resetW <= maxX) {
+                    toolbarChips.add(new ToolbarChip(x, y, resetW, GRAPH_CONTROL_HEIGHT, resetLbl,
+                            tr("tree.reset_layout_tip"), false, ToolbarChip.TONE_DEFAULT, this::resetGraphLayout));
+                }
+            }
+        } else if (treeMode == TreeMode.OUTLINE) {
+            var stockLbl = tr("tree.hide_stored");
+            int stockW = Math.max(30, font.width(stockLbl) + 8);
+            if (x + stockW <= maxX) {
+                toolbarChips.add(new ToolbarChip(x, y, stockW, GRAPH_CONTROL_HEIGHT, stockLbl,
+                        tr("tree.hide_stored_tip"), hideStoredBranches, ToolbarChip.TONE_DEFAULT, this::toggleHideStored));
+                x += stockW + 3;
+            }
+            var expLbl = tr("tree.outline.expand_all");
+            int expW = Math.max(26, font.width(expLbl) + 8);
+            if (x + expW <= maxX) {
+                toolbarChips.add(new ToolbarChip(x, y, expW, GRAPH_CONTROL_HEIGHT, expLbl, null,
+                        false, ToolbarChip.TONE_DEFAULT, this::expandOutlineLevel));
+                x += expW + 2;
+            }
+            var colLbl = tr("tree.outline.collapse_all");
+            int colW = Math.max(26, font.width(colLbl) + 8);
+            if (x + colW <= maxX) {
+                toolbarChips.add(new ToolbarChip(x, y, colW, GRAPH_CONTROL_HEIGHT, colLbl, null,
+                        false, ToolbarChip.TONE_DEFAULT, this::collapseOutline));
+                x += colW + 3;
+            }
+            if (!graphMissingNodes.isEmpty()) {
+                var missLbl = tr("tree.next_missing");
+                int missW = Math.max(28, font.width(missLbl) + 8);
+                if (x + missW <= maxX) {
+                    toolbarChips.add(new ToolbarChip(x, y, missW, GRAPH_CONTROL_HEIGHT, missLbl,
+                            tr("tree.next_missing_tip"), false, ToolbarChip.TONE_AMBER, this::jumpNextMissing));
+                }
+            }
+        } else if (treeMode == TreeMode.FOCUS) {
+            if (!graphMissingNodes.isEmpty()) {
+                var missLbl = tr("tree.next_missing");
+                int missW = Math.max(28, font.width(missLbl) + 8);
+                if (x + missW <= maxX) {
+                    toolbarChips.add(new ToolbarChip(x, y, missW, GRAPH_CONTROL_HEIGHT, missLbl,
+                            tr("tree.next_missing_tip"), false, ToolbarChip.TONE_AMBER, this::jumpNextMissing));
+                }
+            }
+        }
+    }
+
+    private void toggleGraphOrientation() {
+        stopGraphDrag();
+        graphInteraction.clear();
+        graphOrientation = graphOrientation == AelisGraphLayout.Orientation.VERTICAL
+                ? AelisGraphLayout.Orientation.HORIZONTAL : AelisGraphLayout.Orientation.VERTICAL;
+        rebuildGraphView(true);
+        positionGraph(graphFullscreen);
+        rebuildToolbarChips();
+    }
+
+    private void toggleInspector() {
+        if (graphFullscreen) fullscreenInspectorOpen = !fullscreenInspectorOpen;
+        else compactInspectorOpen = !compactInspectorOpen;
+        rebuildToolbarChips();
+    }
+
+    private void toggleHideStored() {
+        hideStoredBranches = !hideStoredBranches;
+        rebuildOutline();
+        rebuildGraphView(true);
+        rebuildToolbarChips();
+    }
+
+    private void resetGraphLayout() {
+        stopGraphDrag();
+        graphInteraction.clear();
+        foldedGraphNodes.clear();
+        collapsedGraphGroups.clear();
+        rebuildGraphView(true);
+        positionGraph(true);
+        rebuildToolbarChips();
+    }
+
+    private void expandOutlineLevel() {
+        if (graph == null) return;
+        int limit = Math.min(graph.keys().size(), outlineExpanded.size() + 64);
+        for (var entry : outlineEntries) {
+            if (entry.hasChildren() && !entry.expanded() && outlineExpanded.size() < limit) {
+                outlineExpanded.add(entry.node());
+            }
+        }
+        rebuildOutline();
+    }
+
+    private void collapseOutline() {
+        outlineExpanded.clear();
+        if (graph != null && !graph.keys().isEmpty()) outlineExpanded.add(graph.root());
+        outlineScroll = 0;
+        rebuildOutline();
+    }
+
+    private void jumpNextMissing() {
+        if (graphMissingNodes.isEmpty()) return;
+        graphMissingCursor = (graphMissingCursor + 1) % graphMissingNodes.size();
+        locateNodeAcrossModes(graphMissingNodes.get(graphMissingCursor));
+    }
+
+    private void locateNodeAcrossModes(int node) {
+        if (graph == null || node < 0 || node >= graph.keys().size()) return;
+        selectGraphNode(node);
+        if (treeMode == TreeMode.OUTLINE) {
+            AelisGraphOutline.expandPathTo(graph, node, outlineExpanded);
+            rebuildOutline();
+            scrollToOutlineNode(node);
+        } else if (treeMode == TreeMode.FOCUS) {
+            focusState.visit(node);
+        } else {
+            showGraphDependency(node);
+        }
+    }
+
+    private void scrollToOutlineNode(int node) {
+        if (outlineEntries.isEmpty() || node < 0) return;
+        for (int i = 0; i < outlineEntries.size(); i++) {
+            var e = outlineEntries.get(i);
+            if (e.node() == node && !e.sharedRef()) {
+                var area = outlineArea();
+                int visibleRows = area.visibleRows();
+                if (i < outlineScroll || i >= outlineScroll + visibleRows) {
+                    outlineScroll = area.scroll(Math.max(0, i - visibleRows / 3));
+                }
+                return;
+            }
+        }
+    }
+
+    private AelisGraphOutline.Area outlineArea() {
+        return new AelisGraphOutline.Area(GRAPH_LEFT, graphCanvasTop(), graphRight(), graphCanvasBottom(),
+                outlineEntries.size());
+    }
+
+    private AelisGraphFocus.Area focusArea() {
+        return new AelisGraphFocus.Area(GRAPH_LEFT, graphCanvasTop(), graphRight(), graphCanvasBottom(),
+                graphConsumers.size(), graphDetails.size());
     }
 
     private void drawTree(GuiGraphics g, int mx, int my) {
         int canvasRight = graphCanvasRight();
         int canvasBottom = graphCanvasBottom();
-        if (graphFullscreen) text(g, tr("view.tree"), 18, graphControlsTextY(), AelisGraphStyle.INK);
+        int localX = mx - leftPos;
+        int localY = my - topPos;
+        if (graphFullscreen && imageWidth >= 460) {
+            text(g, tr("view.tree"), 16, graphControlsTextY(), AelisGraphStyle.INK);
+        }
+        for (var chip : toolbarChips) {
+            boolean hover = chip.contains(localX, localY);
+            drawChip(g, font, chip, hover);
+        }
         if (graphArea.inlineHint()) {
             for (int i = 0; i < graphHintLines.size(); i++) {
                 g.drawString(font, graphHintLines.get(i), 18, graphHintTop() + i * (font.lineHeight + 1),
                         graph != null && !graph.complete() ? RED : AelisGraphStyle.MUTED, false);
             }
         }
-        if (graphFullscreen || !graphArea.inlineHint()) {
-            int space = graphZoomRight() - GRAPH_ZOOM_WIDTH - graphHelpLeft() - 4;
-            clipped(g, tr("tree.help"), graphHelpLeft(), graphControlsTextY(), space,
-                    graph != null && !graph.complete() ? RED : AelisGraphStyle.MUTED);
+        if (treeMode == TreeMode.GRAPH) {
+            drawZoomControls(g, graphZoomRight());
         }
-        drawZoomControls(g, graphZoomRight());
+        if (canvasBottom <= graphCanvasTop() + 2) return;
+
+        if (graph == null || graphScene == null) {
+            AelisGraphStyle.canvas(g, GRAPH_LEFT, graphCanvasTop(), graphRight(), canvasBottom);
+            Component message = tr(graphLayoutFailed ? "tree.unavailable" : "tree.loading");
+            int y = graphCanvasTop() + 6;
+            for (var line : font.split(message, graphRight() - GRAPH_LEFT - 12)) {
+                if (y + font.lineHeight > canvasBottom) break;
+                g.drawString(font, line, GRAPH_LEFT + 6, y, AelisGraphStyle.MUTED, false);
+                y += font.lineHeight + 1;
+            }
+            return;
+        }
+
+        if (treeMode == TreeMode.OUTLINE) {
+            var area = outlineArea();
+            int hovered = area.rowAt(localX, localY, outlineScroll);
+            AelisGraphOutline.draw(g, minecraft, font, area, outlineScroll, hovered,
+                    selectedGraphNode, graphMatches, outlineEntries, graphRows);
+            return;
+        }
+
+        if (treeMode == TreeMode.FOCUS) {
+            if (selectedGraphNode < 0 || !graphRows.containsKey(selectedGraphNode)) {
+                selectGraphNode(graph.root());
+            }
+            var area = focusArea();
+            AelisGraphFocus.draw(g, minecraft, font, area, focusState, leftPos, topPos, mx, my,
+                    selectedGraphNode, graph, graphDrawing, graphRows,
+                    graphCard(selectedGraphNode), graphConsumers, graphDetails);
+            return;
+        }
+
+        // TreeMode.GRAPH
         AelisGraphStyle.canvas(g, GRAPH_LEFT, graphCanvasTop(), canvasRight, canvasBottom);
         if (graphFullscreen && canvasRight - GRAPH_LEFT >= 210) {
             AelisGraphStyle.panelIcon(g, GRAPH_LEFT + 8, graphCanvasTop() + 7, AelisGraphStyle.VIOLET);
-            text(g, graph != null && AelisGraphStyle.overview(graph, graphViewport.zoom())
+            text(g, AelisGraphStyle.overview(graph, graphViewport.zoom())
                     ? tr("tree.overview") : tr("tree.map"), GRAPH_LEFT + 25, graphCanvasTop() + 8, AelisGraphStyle.MUTED);
         }
-        if (canvasBottom <= graphCanvasTop() + 2) return;
-        if (graphScene == null || graphDrawing.groups().isEmpty()) {
-            Component message = tr(graphLayoutFailed ? "tree.unavailable"
-                    : graphScene == null ? "tree.loading" : "empty");
-            int y = graphCanvasTop() + 5;
-            for (var line : font.split(message, canvasRight - GRAPH_LEFT - 12)) {
+        if (graphDrawing == null || graphDrawing.groups().isEmpty()) {
+            int y = graphCanvasTop() + 6;
+            for (var line : font.split(tr("empty"), canvasRight - GRAPH_LEFT - 12)) {
                 if (y + font.lineHeight > canvasBottom) break;
                 g.drawString(font, line, GRAPH_LEFT + 6, y, AelisGraphStyle.MUTED, false);
                 y += font.lineHeight + 1;
@@ -633,31 +1115,65 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
                 ? graphInteraction.draggedBox(graphScene.box(selectedGraphNode)) : null;
         graphStyle.draw(g, minecraft, font, graph, graphScene, this::graphCard,
                 node -> graphRows.get(node).missing().signum() > 0, selectedGraphNode, graphMatches,
-                !largeGraph() && graphFullscreen && canvasRight - GRAPH_LEFT >= 300, viewBounds, graphViewport.zoom(), dragged);
+                !largeGraph() && graphFullscreen && canvasRight - GRAPH_LEFT >= 300,
+                viewBounds, graphViewport.zoom(), dragged);
         g.pose().popPose();
+        if (graphFullscreen) {
+            var map = AelisGraphStyle.minimap(graphScene, GRAPH_LEFT, graphCanvasTop(), canvasRight, canvasBottom);
+            AelisGraphStyle.drawMinimap(g, map, graphScene,
+                    node -> graphRows.get(node).missing().signum() > 0, selectedGraphNode, viewBounds);
+        }
         g.disableScissor();
         if (hasGraphInspector()) {
             var inspector = graphInspectorArea();
-            int hovered = inspector.dependencyAt(mx - leftPos, my - topPos, graphDetailScroll);
-            AelisGraphInspector.draw(g, minecraft, font, inspector, graphDetailScroll, leftPos, topPos, hovered,
-                    selectedGraphNode, graph, graphDrawing, graphRows, graphCard(selectedGraphNode), graphDetails);
+            int hoveredCon = inspector.consumerAt(localX, localY, graphDetailScroll);
+            int hoveredDep = inspector.dependencyAt(localX, localY, graphDetailScroll);
+            AelisGraphInspector.draw(g, minecraft, font, inspector, graphDetailScroll, leftPos, topPos,
+                    hoveredCon, hoveredDep, selectedGraphNode, graph, graphDrawing, graphRows,
+                    graphCard(selectedGraphNode), graphCycleRoles.role(selectedGraphNode),
+                    graphConsumers, graphDetails);
         }
+    }
+
+    private static void drawChip(GuiGraphics g, Font font, ToolbarChip chip, boolean hover) {
+        int fill;
+        int border;
+        int ink;
+        if (chip.tone() == ToolbarChip.TONE_AMBER) {
+            fill = chip.active() ? 0xFFFFE5C8 : hover ? 0xFFFFE9CF : 0xFFFFF4E6;
+            border = chip.active() || hover ? AelisGraphStyle.AMBER_BRIGHT : 0xFFD9AE84;
+            ink = AelisGraphStyle.AMBER;
+        } else if (chip.active()) {
+            fill = 0xFFE6D8F6;
+            border = AelisGraphStyle.VIOLET;
+            ink = AelisGraphStyle.VIOLET;
+        } else {
+            fill = hover ? 0xFFEEE6F8 : 0xFFF8F4FC;
+            border = hover ? AelisGraphStyle.VIOLET : AelisGraphStyle.BORDER;
+            ink = AelisGraphStyle.INK;
+        }
+        AelisGraphStyle.rounded(g, chip.x(), chip.y(), chip.x() + chip.width(), chip.y() + chip.height(), fill, border);
+        int textW = font.width(chip.label());
+        int tx = chip.x() + Math.max(2, (chip.width() - textW) / 2);
+        int ty = chip.y() + (chip.height() - font.lineHeight + 1) / 2;
+        AelisGraphStyle.clipped(g, font, chip.label().getString(), tx, ty, chip.width() - 4, ink);
     }
 
     private int graphInspectorLeft() { return graphCanvasRight() + GRAPH_INSPECTOR_GAP; }
 
     private AelisGraphInspector.Area graphInspectorArea() {
         return AelisGraphInspector.area(font, graphInspectorLeft(), graphCanvasTop(), graphRight(), graphCanvasBottom(),
-                graphFullscreen, graphRows.get(selectedGraphNode), graphDetails.size());
+                graphFullscreen, graphRows.get(selectedGraphNode), graphConsumers.size(), graphDetails.size(),
+                graphCycleRoles.role(selectedGraphNode));
     }
 
     private void drawZoomControls(GuiGraphics g, int right) {
         int x = right - GRAPH_ZOOM_WIDTH;
         int y = graphControlsTop();
-        graphControl(g, font, Component.literal("−"), x, y, 23, false);
+        graphControl(g, font, Component.literal("−"), x, y, 18, false);
         long percentage = Math.round(graphViewport.zoom() * 100);
-        graphControl(g, font, Component.literal(percentage == 0 ? "<1%" : percentage + "%"), x + 27, y, 40, false);
-        graphControl(g, font, Component.literal("+"), x + 71, y, 20, false);
+        graphControl(g, font, Component.literal(percentage == 0 ? "<1%" : percentage + "%"), x + 20, y, 34, false);
+        graphControl(g, font, Component.literal("+"), x + 56, y, 18, false);
     }
 
     private static void graphControl(GuiGraphics g, Font font, Component label, int x, int y, int width, boolean highlighted) {
@@ -673,6 +1189,7 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         scroll = 0;
         if (graph != null) {
             updateGraphMatches();
+            rebuildOutline();
             if (!largeGraph()) rebuildGraphView(true);
         }
         filterButtons.forEach((value, button) -> button.selected = value == filter);
@@ -726,7 +1243,7 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         g.pose().translate(ox, oy, 0);
         if (graphFullscreen) {
             bevel(g, 0, 0, imageWidth, imageHeight, 0xFFC3C2D1, false);
-            g.fill(14, graphToolbarTop(), layout.tableRight() - 2, graphPanelBottom(), 0xFFE0DCEA);
+            g.fill(12, graphToolbarTop(), layout.tableRight() - 1, graphPanelBottom(), 0xFFE0DCEA);
             g.pose().popPose();
             return;
         }
@@ -801,7 +1318,6 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         }
         drawScroll(g);
         int countY = layout.footerTop() - 14;
-        // Only use free space after the final row, never overprint a material.
         if (countY >= layout.rowsBottom() + 2) {
             text(g, tr("shown", visible.size(), rows.size()), 18, countY, MUTED);
         }
@@ -851,24 +1367,17 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
     public void render(GuiGraphics g, int mx, int my, float partialTicks) {
         super.render(g, mx, my, partialTicks);
         if (minecraft.screen != this) return;
-        if (view == View.TREE && inGraphHelp(mx, my)) {
-            var tips = new ArrayList<Component>();
-            tips.add(graphLegend());
-            tips.add(tr("tree.hint"));
-            if (graph != null && !graph.complete()) tips.add(tr("tree.truncated"));
-            g.renderComponentTooltip(font, tips, mx, my);
-            return;
-        }
-        var row = view == View.TREE ? treeRowUnderMouse(mx, my) : rowUnderMouse(mx, my);
-        if (inGraphInspector(mx, my)) {
-            var inspector = graphInspectorArea();
-            int index = inspector.dependencyAt(mx - leftPos, my - topPos, graphDetailScroll);
-            if (index >= 0) row = graphRows.get(graphDetails.get(index).input());
-            else if (inspector.overviewAt(my - topPos, graphDetailScroll)
-                    && (hasShiftDown() || my - topPos + inspector.scroll(graphDetailScroll) < inspector.statTitleY())) {
-                row = graphRows.get(selectedGraphNode);
+        int localX = mx - leftPos;
+        int localY = my - topPos;
+        if (view == View.TREE) {
+            for (var chip : toolbarChips) {
+                if (chip.tooltip() != null && chip.contains(localX, localY)) {
+                    g.renderTooltip(font, chip.tooltip(), mx, my);
+                    return;
+                }
             }
         }
+        var row = hoveredMaterialRow(mx, my);
         if (row == null) return;
         var tooltip = new ArrayList<>(AEKeyRendering.getTooltip(row.key()));
         for (var value : List.of(Map.entry("demand", row.demand()), Map.entry("stored", row.stored()),
@@ -877,7 +1386,66 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
             tooltip.add(tr("tooltip." + value.getKey(), CraftingPlanAmountFormatter.format(
                     row.key(), value.getValue(), AmountFormat.FULL)).withStyle(ChatFormatting.GRAY));
         }
+        if (view == View.TREE && graph != null) {
+            int hoveredNode = findNodeByKey(row.key());
+            var role = hoveredNode >= 0 ? graphCycleRoles.role(hoveredNode) : null;
+            if (role != null && role.hasSeedNumbers()) {
+                tooltip.add(tr("tree.cycle.tooltip_seed_borrowed", CraftingPlanAmountFormatter.format(
+                        row.key(), role.seedRequired(), AmountFormat.FULL)).withStyle(ChatFormatting.AQUA));
+                tooltip.add(tr("tree.cycle.tooltip_seed_retained", CraftingPlanAmountFormatter.format(
+                        row.key(), role.retained(), AmountFormat.FULL)).withStyle(ChatFormatting.GREEN));
+                if (role.seedShortfall().signum() > 0) {
+                    tooltip.add(tr("tree.cycle.tooltip_seed_shortfall", CraftingPlanAmountFormatter.format(
+                            row.key(), role.seedShortfall(), AmountFormat.FULL)).withStyle(ChatFormatting.GOLD));
+                }
+            }
+        }
+        if (view == View.LIST && menu.getPlan() != null) {
+            tooltip.add(tr("tree.locate_in_tree_tip").withStyle(ChatFormatting.DARK_PURPLE));
+        } else if (view == View.TREE && treeMode == TreeMode.OUTLINE) {
+            int idx = outlineArea().rowAt(localX, localY, outlineScroll);
+            if (idx >= 0 && outlineEntries.get(idx).sharedRef()) {
+                tooltip.add(tr("tree.outline.shared_tip").withStyle(ChatFormatting.DARK_PURPLE));
+            }
+        }
         g.renderComponentTooltip(font, tooltip, mx, my);
+    }
+
+    private AelisPlanRows.Row<AEKey> hoveredMaterialRow(double mx, double my) {
+        if (view == View.LIST) return rowUnderMouse(mx, my);
+        if (graph == null) return null;
+        double localX = mx - leftPos;
+        double localY = my - topPos;
+        if (treeMode == TreeMode.OUTLINE) {
+            int idx = outlineArea().rowAt(localX, localY, outlineScroll);
+            return idx >= 0 ? graphRows.get(outlineEntries.get(idx).node()) : null;
+        }
+        if (treeMode == TreeMode.FOCUS) {
+            var area = focusArea();
+            int up = area.upstreamAt(localX, localY, focusState.upstreamScroll);
+            if (up >= 0) return graphRows.get(graphConsumers.get(up).consumer());
+            int down = area.downstreamAt(localX, localY, focusState.downstreamScroll);
+            if (down >= 0) return graphRows.get(graphDetails.get(down).input());
+            if (localX >= area.centerLeft() && localX < area.centerRight()
+                    && localY >= area.colTop() && localY < area.locateBtnTop()) {
+                return graphRows.get(selectedGraphNode);
+            }
+            return null;
+        }
+        // TreeMode.GRAPH
+        if (inGraphInspector(mx, my)) {
+            var inspector = graphInspectorArea();
+            int conIdx = inspector.consumerAt(localX, localY, graphDetailScroll);
+            if (conIdx >= 0) return graphRows.get(graphConsumers.get(conIdx).consumer());
+            int depIdx = inspector.dependencyAt(localX, localY, graphDetailScroll);
+            if (depIdx >= 0) return graphRows.get(graphDetails.get(depIdx).input());
+            if (inspector.overviewAt(localY, graphDetailScroll)
+                    && (hasShiftDown() || localY + inspector.scroll(graphDetailScroll) < inspector.statTitleY())) {
+                return graphRows.get(selectedGraphNode);
+            }
+            return null;
+        }
+        return treeRowUnderMouse(mx, my);
     }
 
     private AelisPlanRows.Row<AEKey> rowUnderMouse(double mx, double my) {
@@ -892,19 +1460,25 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
     @Override
     public StackWithBounds getStackUnderMouse(double mx, double my) {
         if (view == View.TREE) {
-            var box = treeNodeUnderMouse(mx, my);
-            var row = box == null ? null : treeRow(box);
+            if (treeMode == TreeMode.GRAPH) {
+                var box = treeNodeUnderMouse(mx, my);
+                var row = box == null ? null : treeRow(box);
+                if (row == null) return null;
+                double x = leftPos + graphViewport.x() + box.x() * graphViewport.zoom();
+                double y = topPos + graphCanvasTop() + graphViewport.y() + box.y() * graphViewport.zoom();
+                int left = (int) Math.max(leftPos + 14, Math.floor(x));
+                int top = (int) Math.max(topPos + graphCanvasTop(), Math.floor(y));
+                int right = (int) Math.min(leftPos + graphCanvasRight(),
+                        Math.ceil(x + box.width() * graphViewport.zoom()));
+                int bottom = (int) Math.min(topPos + graphCanvasBottom(),
+                        Math.ceil(y + box.height() * graphViewport.zoom()));
+                return new StackWithBounds(new GenericStack(row.key(), 1),
+                        new Rect2i(left, top, Math.max(1, right - left), Math.max(1, bottom - top)));
+            }
+            var row = hoveredMaterialRow(mx, my);
             if (row == null) return null;
-            double x = leftPos + graphViewport.x() + box.x() * graphViewport.zoom();
-            double y = topPos + graphCanvasTop() + graphViewport.y() + box.y() * graphViewport.zoom();
-            int left = (int) Math.max(leftPos + 14, Math.floor(x));
-            int top = (int) Math.max(topPos + graphCanvasTop(), Math.floor(y));
-            int right = (int) Math.min(leftPos + graphCanvasRight(),
-                    Math.ceil(x + box.width() * graphViewport.zoom()));
-            int bottom = (int) Math.min(topPos + graphCanvasBottom(),
-                    Math.ceil(y + box.height() * graphViewport.zoom()));
             return new StackWithBounds(new GenericStack(row.key(), 1),
-                    new Rect2i(left, top, Math.max(1, right - left), Math.max(1, bottom - top)));
+                    new Rect2i((int) mx - 8, (int) my - 8, 16, 16));
         }
         var row = rowUnderMouse(mx, my);
         if (row == null) return null;
@@ -926,6 +1500,10 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
     private AelisGraphLayout.Box treeNodeUnderMouse(double mx, double my) {
         if (graphScene == null || !inGraphCanvas(mx, my) || graphInteraction.dragging()
                 || AelisGraphStyle.overview(graph, graphViewport.zoom())) return null;
+        if (graphFullscreen) {
+            var map = AelisGraphStyle.minimap(graphScene, GRAPH_LEFT, graphCanvasTop(), graphCanvasRight(), graphCanvasBottom());
+            if (map != null && map.contains(mx - leftPos, my - topPos)) return null;
+        }
         return graphScene.nodeAt(graphViewport.worldX(mx - leftPos), graphViewport.worldY(my - topPos - graphCanvasTop()));
     }
 
@@ -943,18 +1521,27 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         if (graphScene == null || pendingGraphView != null) return;
         selectGraphNode(node);
         var cycle = graphScene.cycle(node);
-        boolean refilter = graphScene.box(node) == null && cycle == null;
-        if (refilter) {
-            filter = AelisPlanRows.Filter.ALL;
-            query = "";
-            if (!search.getValue().isEmpty()) search.setValue("");
-            else refreshFilter();
-            cycle = graphScene.cycle(node);
+        boolean needsRebuild = false;
+        if (graphScene.box(node) == null && cycle == null) {
+            if (!foldedGraphNodes.isEmpty()) { foldedGraphNodes.clear(); needsRebuild = true; }
+            if (hideStoredBranches) { hideStoredBranches = false; needsRebuild = true; }
+            if (filter != AelisPlanRows.Filter.ALL || !query.isEmpty()) {
+                filter = AelisPlanRows.Filter.ALL;
+                query = "";
+                if (!search.getValue().isEmpty()) search.setValue("");
+                else refreshFilter();
+                cycle = graphScene.cycle(node);
+                needsRebuild = false; // refreshFilter already rebuilt
+            }
         }
         if (cycle != null && cycle.group().collapsed()) {
             collapsedGraphGroups.remove(cycle.group().id());
+            needsRebuild = true;
+        }
+        if (needsRebuild) {
             locateWhenReady = node;
             rebuildGraphView(true);
+            rebuildToolbarChips();
         } else {
             focusGraphNode(node);
         }
@@ -971,7 +1558,7 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         int count = graphSearchResults.size();
         graphMatchIndex = graphMatchIndex < 0 ? (backwards ? count - 1 : 0)
                 : Math.floorMod(graphMatchIndex + (backwards ? -1 : 1), count);
-        showGraphDependency(graphSearchResults.get(graphMatchIndex));
+        locateNodeAcrossModes(graphSearchResults.get(graphMatchIndex));
     }
 
     private void zoomGraph(boolean in, double x, double y) {
@@ -979,18 +1566,45 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
         graphViewport.zoom(in ? factor : 1 / factor, x, y);
     }
 
+    private void panToMinimapPoint(AelisGraphStyle.Minimap map, double localX, double localY) {
+        if (map == null) return;
+        graphViewport.place(graphViewport.zoom(), graphCenterX(), graphCenterY(),
+                map.worldX(localX), map.worldY(localY));
+    }
+
     @Override
     public boolean mouseScrolled(double mx, double my, double dy) {
-        if (inGraphInspector(mx, my)) {
-            var inspector = graphInspectorArea();
-            graphDetailScroll = inspector.scroll(inspector.scroll(graphDetailScroll) - (int) Math.signum(dy) * 24);
-            return true;
-        }
-        if (view == View.TREE && mx >= leftPos + 14 && mx < leftPos + layout.tableRight()
-                && my >= topPos + graphToolbarTop() && my < topPos + graphPanelBottom() + 4) {
-            if (dy == 0) return true;
-            if (!graphInteraction.dragging()) zoomGraph(dy > 0, mx - leftPos, my - topPos - graphCanvasTop());
-            return true;
+        if (view == View.TREE && dy != 0) {
+            double localX = mx - leftPos;
+            double localY = my - topPos;
+            if (treeMode == TreeMode.OUTLINE) {
+                var area = outlineArea();
+                if (localX >= area.left() && localX < area.right() && localY >= area.top() && localY < area.bottom()) {
+                    outlineScroll = area.scroll(outlineScroll - (int) Math.signum(dy) * 3);
+                    return true;
+                }
+            } else if (treeMode == TreeMode.FOCUS) {
+                var area = focusArea();
+                if (area.inUpstream(localX, localY)) {
+                    focusState.upstreamScroll = area.clampUpstream(focusState.upstreamScroll - (int) Math.signum(dy) * 25);
+                    return true;
+                }
+                if (area.inDownstream(localX, localY)) {
+                    focusState.downstreamScroll = area.clampDownstream(focusState.downstreamScroll - (int) Math.signum(dy) * 25);
+                    return true;
+                }
+            } else {
+                if (inGraphInspector(mx, my)) {
+                    var inspector = graphInspectorArea();
+                    graphDetailScroll = inspector.scroll(inspector.scroll(graphDetailScroll) - (int) Math.signum(dy) * 24);
+                    return true;
+                }
+                if (mx >= leftPos + 14 && mx < leftPos + layout.tableRight()
+                        && my >= topPos + graphToolbarTop() && my < topPos + graphPanelBottom() + 4) {
+                    if (!graphInteraction.dragging()) zoomGraph(dy > 0, localX, localY - graphCanvasTop());
+                    return true;
+                }
+            }
         }
         if (mx >= leftPos + 10 && mx < leftPos + layout.tableRight()
                 && my >= topPos + 74 && my < topPos + layout.footerTop()) {
@@ -1002,52 +1616,157 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
 
     @Override
     public boolean mouseClicked(double mx, double my, int button) {
-        if (view == View.TREE && button == 0) {
-            int zoomX = leftPos + graphZoomRight() - GRAPH_ZOOM_WIDTH;
-            int zoomY = topPos + graphControlsTop();
-            if (my >= zoomY && my < zoomY + GRAPH_CONTROL_HEIGHT && mx >= zoomX && mx < zoomX + 23) {
-                zoomGraph(false, graphCenterX(), graphCenterY());
-                return true;
-            }
-            if (my >= zoomY && my < zoomY + GRAPH_CONTROL_HEIGHT && mx >= zoomX + 71 && mx < zoomX + 91) {
-                zoomGraph(true, graphCenterX(), graphCenterY());
-                return true;
-            }
-            if (my >= zoomY && my < zoomY + GRAPH_CONTROL_HEIGHT && mx >= zoomX + 27 && mx < zoomX + 67) {
-                positionGraph(true);
-                return true;
-            }
-            if (inGraphInspector(mx, my)) {
-                int index = graphInspectorArea().dependencyAt(mx - leftPos, my - topPos, graphDetailScroll);
-                if (index >= 0) showGraphDependency(graphDetails.get(index).input());
+        double localX = mx - leftPos;
+        double localY = my - topPos;
+
+        // Right-click a material row in LIST view to jump straight to that node in Craft Tree!
+        if (view == View.LIST && button == 1 && menu.getPlan() != null) {
+            var row = rowUnderMouse(mx, my);
+            if (row != null) {
+                pendingLocateKey = row.key();
+                setView(View.TREE);
+                if (graph != null) {
+                    int node = findNodeByKey(pendingLocateKey);
+                    pendingLocateKey = null;
+                    if (node >= 0) locateNodeAcrossModes(node);
+                }
                 return true;
             }
         }
-        if (view == View.TREE && button == 0 && graphScene != null && pendingGraphView == null && inGraphCanvas(mx, my)) {
-            double wx = graphViewport.worldX(mx - leftPos);
-            double wy = graphViewport.worldY(my - topPos - graphCanvasTop());
+
+        if (view == View.TREE && button == 0) {
+            // Toolbar chips.
+            for (var chip : toolbarChips) {
+                if (chip.contains(localX, localY)) {
+                    chip.action().run();
+                    return true;
+                }
+            }
+            // Zoom controls (Graph mode).
+            if (treeMode == TreeMode.GRAPH) {
+                int zoomX = leftPos + graphZoomRight() - GRAPH_ZOOM_WIDTH;
+                int zoomY = topPos + graphControlsTop();
+                if (my >= zoomY && my < zoomY + GRAPH_CONTROL_HEIGHT && mx >= zoomX && mx < zoomX + 18) {
+                    zoomGraph(false, graphCenterX(), graphCenterY());
+                    return true;
+                }
+                if (my >= zoomY && my < zoomY + GRAPH_CONTROL_HEIGHT && mx >= zoomX + 56 && mx < zoomX + 74) {
+                    zoomGraph(true, graphCenterX(), graphCenterY());
+                    return true;
+                }
+                if (my >= zoomY && my < zoomY + GRAPH_CONTROL_HEIGHT && mx >= zoomX + 20 && mx < zoomX + 54) {
+                    positionGraph(true);
+                    return true;
+                }
+                if (inGraphInspector(mx, my)) {
+                    var inspector = graphInspectorArea();
+                    int conIdx = inspector.consumerAt(localX, localY, graphDetailScroll);
+                    if (conIdx >= 0) {
+                        showGraphDependency(graphConsumers.get(conIdx).consumer());
+                        return true;
+                    }
+                    int depIdx = inspector.dependencyAt(localX, localY, graphDetailScroll);
+                    if (depIdx >= 0) {
+                        showGraphDependency(graphDetails.get(depIdx).input());
+                        return true;
+                    }
+                    return true;
+                }
+            } else if (treeMode == TreeMode.OUTLINE && graph != null) {
+                var area = outlineArea();
+                int idx = area.rowAt(localX, localY, outlineScroll);
+                if (idx >= 0) {
+                    var entry = outlineEntries.get(idx);
+                    long now = Util.getMillis();
+                    boolean dblClick = idx == lastClickedOutlineRow && now - lastClickedOutlineTime < 350;
+                    lastClickedOutlineRow = idx;
+                    lastClickedOutlineTime = now;
+                    if (entry.sharedRef()) {
+                        selectGraphNode(entry.node());
+                        outlineScroll = area.scroll(Math.max(0, entry.firstRowIndex() - area.visibleRows() / 3));
+                        return true;
+                    }
+                    selectGraphNode(entry.node());
+                    if (entry.hasChildren() && (area.chevronAt(localX, entry) || dblClick)) {
+                        if (!outlineExpanded.add(entry.node())) outlineExpanded.remove(entry.node());
+                        rebuildOutline();
+                    }
+                    return true;
+                }
+            } else if (treeMode == TreeMode.FOCUS && graph != null) {
+                var area = focusArea();
+                int crumb = AelisGraphFocus.crumbAt(font, area, focusState, graph.root(), graphRows, localX, localY);
+                if (crumb >= 0) {
+                    int node = focusState.jumpCrumb(crumb);
+                    if (node >= 0) selectGraphNode(node);
+                    return true;
+                }
+                int up = area.upstreamAt(localX, localY, focusState.upstreamScroll);
+                if (up >= 0) {
+                    selectGraphNode(graphConsumers.get(up).consumer());
+                    return true;
+                }
+                int down = area.downstreamAt(localX, localY, focusState.downstreamScroll);
+                if (down >= 0) {
+                    selectGraphNode(graphDetails.get(down).input());
+                    return true;
+                }
+                if (area.inLocateButton(localX, localY) && selectedGraphNode >= 0) {
+                    setTreeMode(TreeMode.GRAPH, true);
+                    showGraphDependency(selectedGraphNode);
+                    return true;
+                }
+            }
+        }
+
+        // Graph canvas interactions.
+        if (view == View.TREE && treeMode == TreeMode.GRAPH && button == 0 && graphScene != null
+                && pendingGraphView == null && inGraphCanvas(mx, my)) {
+            if (graphFullscreen) {
+                var map = AelisGraphStyle.minimap(graphScene, GRAPH_LEFT, graphCanvasTop(),
+                        graphCanvasRight(), graphCanvasBottom());
+                if (map != null && map.contains(localX, localY)) {
+                    draggingMinimap = true;
+                    panToMinimapPoint(map, localX, localY);
+                    return true;
+                }
+            }
+            double wx = graphViewport.worldX(localX);
+            double wy = graphViewport.worldY(localY - graphCanvasTop());
             var node = graphScene.nodeAt(wx, wy);
             if (node != null) {
+                long now = Util.getMillis();
+                boolean dblClick = node.node() == lastClickedGraphNode && now - lastClickedGraphTime < 350;
+                lastClickedGraphNode = node.node();
+                lastClickedGraphTime = now;
                 selectGraphNode(node.node());
-                if (AelisGraphStyle.overview(graph, graphViewport.zoom())) focusGraphNode(node.node());
-                else graphInteraction.beginDrag(node, wx, wy);
+                if (AelisGraphStyle.overview(graph, graphViewport.zoom())) {
+                    focusGraphNode(node.node());
+                } else if (graphScene.foldBadgeAt(node, wx, wy) || (dblClick && graphScene.canFoldNode(node.node()))) {
+                    if (!foldedGraphNodes.add(node.node())) foldedGraphNodes.remove(node.node());
+                    rebuildGraphView(true);
+                    rebuildToolbarChips();
+                } else {
+                    graphInteraction.beginDrag(node, wx, wy);
+                }
                 draggingGraph = false;
                 return true;
             }
             var group = graphScene.cycleAt(wx, wy);
             if (group != null) {
                 int id = group.id();
+                var b = graphScene.cycleBounds(id);
                 if (AelisGraphStyle.overview(graph, graphViewport.zoom())) {
-                    var b = graphScene.cycleBounds(id);
                     graphViewport.place(.65, graphCenterX(), 8, b.x() + b.width() / 2, b.y());
                 } else {
                     if (!collapsedGraphGroups.add(id)) collapsedGraphGroups.remove(id);
                     rebuildGraphView(true);
+                    rebuildToolbarChips();
                 }
                 return true;
             }
         }
-        if (view == View.TREE && button == 0 && inGraphCanvas(mx, my)) {
+        if (view == View.TREE && treeMode == TreeMode.GRAPH && button == 0 && inGraphCanvas(mx, my)) {
             draggingGraph = true;
             graphLastX = mx;
             graphLastY = my;
@@ -1065,7 +1784,13 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
 
     @Override
     public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
-        if (view == View.TREE && graphInteraction.dragging() && button == 0) {
+        if (view == View.TREE && treeMode == TreeMode.GRAPH && draggingMinimap && button == 0) {
+            var map = AelisGraphStyle.minimap(graphScene, GRAPH_LEFT, graphCanvasTop(),
+                    graphCanvasRight(), graphCanvasBottom());
+            panToMinimapPoint(map, mx - leftPos, my - topPos);
+            return true;
+        }
+        if (view == View.TREE && treeMode == TreeMode.GRAPH && graphInteraction.dragging() && button == 0) {
             if (graphInteraction.dragTo(graphViewport.worldX(mx - leftPos),
                     graphViewport.worldY(my - topPos - graphCanvasTop()))) {
                 if (largeGraph()) movedGraphNode = true;
@@ -1073,7 +1798,7 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
             }
             return true;
         }
-        if (view == View.TREE && draggingGraph && button == 0) {
+        if (view == View.TREE && treeMode == TreeMode.GRAPH && draggingGraph && button == 0) {
             graphViewport.pan(mx - graphLastX, my - graphLastY);
             graphLastX = mx;
             graphLastY = my;
@@ -1085,7 +1810,10 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
 
     @Override
     public boolean mouseReleased(double mx, double my, int button) {
-        if (button == 0 && (draggingGraph || graphInteraction.dragging())) { stopGraphDrag(); return true; }
+        if (button == 0 && (draggingGraph || draggingMinimap || graphInteraction.dragging())) {
+            stopGraphDrag();
+            return true;
+        }
         if (button == 0 && draggingScroll) { draggingScroll = false; return true; }
         return super.mouseReleased(mx, my, button);
     }
@@ -1113,11 +1841,33 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
             } else {
                 search.keyPressed(key, scanCode, modifiers);
             }
-            // Do not let inventory bindings (e.g. E) close the menu while typing.
             return true;
         }
+        if (view == View.TREE && treeMode == TreeMode.OUTLINE && !outlineEntries.isEmpty()) {
+            if (key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_DOWN) {
+                int currentIdx = -1;
+                for (int i = 0; i < outlineEntries.size(); i++) {
+                    if (outlineEntries.get(i).node() == selectedGraphNode && !outlineEntries.get(i).sharedRef()) {
+                        currentIdx = i;
+                        break;
+                    }
+                }
+                int nextIdx = currentIdx < 0 ? 0
+                        : net.minecraft.util.Mth.clamp(currentIdx + (key == GLFW.GLFW_KEY_DOWN ? 1 : -1), 0, outlineEntries.size() - 1);
+                selectGraphNode(outlineEntries.get(nextIdx).node());
+                scrollToOutlineNode(selectedGraphNode);
+                return true;
+            }
+            if (key == GLFW.GLFW_KEY_LEFT && selectedGraphNode >= 0) {
+                if (outlineExpanded.remove(selectedGraphNode)) rebuildOutline();
+                return true;
+            }
+            if (key == GLFW.GLFW_KEY_RIGHT && selectedGraphNode >= 0) {
+                if (outlineExpanded.add(selectedGraphNode)) rebuildOutline();
+                return true;
+            }
+        }
         if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
-            // Keyboard and mouse share the same readiness gate.
             if (!graphFullscreen) startSafely();
             return true;
         }
@@ -1159,7 +1909,6 @@ public final class AelisCraftConfirmScreen extends CraftConfirmScreen {
     }
 
     private static void drawMark(GuiGraphics g, int x, int y) {
-        // Sample the whole mark, keeping the AE / LIS spacing and frame padding at every GUI scale.
         g.blit(MARK, x, y, 24, 24, 0.0F, 0.0F, 48, 48, 48, 48);
     }
 

@@ -16,6 +16,7 @@ public final class Config {
     // Crafting / AELIS
     public static final ForgeConfigSpec.BooleanValue ENABLE_AUTOMATIC_AELIS_PLANNER;
     public static final ForgeConfigSpec.BooleanValue ENABLE_AELIS_PLAN_SCREEN;
+    public static final ForgeConfigSpec.IntValue TREE_FOCUS_AUTO_THRESHOLD;
     public static final ForgeConfigSpec.BooleanValue ENABLE_AELIS_BIG_INTEGER_PLANNING;
     public static final ForgeConfigSpec.IntValue AELIS_MAX_NODES;
     public static final ForgeConfigSpec.IntValue AELIS_COMPILE_BUDGET_MS;
@@ -108,6 +109,17 @@ public final class Config {
                         "Default / 默认值: true")
                 .translation("appliedenhancements.config.enable_aelis_plan_screen")
                 .define("enable_plan_screen", true);
+
+        TREE_FOCUS_AUTO_THRESHOLD = builder
+                .comment(
+                        "Automatically open Craft Tree in three-column Focus mode when the graph reaches this many nodes.",
+                        "Set to 0 to disable automatic switching. You can still switch between Graph, Outline and Focus anytime.",
+                        "合成树节点数达到该阈值时自动切换为三栏聚焦视角。",
+                        "设为 0 可关闭自动切换。仍可随时手动在图谱、大纲和聚焦视角之间切换。",
+                        "Range / 取值范围: 0 ~ 16384",
+                        "Default / 默认值: 512")
+                .translation("appliedenhancements.config.aelis_tree_focus_auto_threshold")
+                .defineInRange("tree_focus_auto_threshold", 512, 0, 16384);
 
         ENABLE_AELIS_BIG_INTEGER_PLANNING = builder
                 .comment(

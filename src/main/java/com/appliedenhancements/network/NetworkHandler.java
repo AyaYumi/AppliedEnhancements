@@ -15,7 +15,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class NetworkHandler {
-    private static final String PROTOCOL = "1.2.2-forge-1";
+    private static final String PROTOCOL = "1.2.3-forge-1";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             AppliedEnhancements.id("main"), () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);
 
@@ -49,6 +49,8 @@ public final class NetworkHandler {
                 AelisPlanGraphPayload.Part::handle, NetworkDirection.PLAY_TO_CLIENT);
         register(12, GridPlanningMenuPayload.class, GridPlanningMenuPayload.STREAM_CODEC,
                 GridPlanningMenuPayload::handle, NetworkDirection.PLAY_TO_CLIENT);
+        register(13, AelisCyclePreviewPayload.class, AelisCyclePreviewPayload.STREAM_CODEC,
+                AelisCyclePreviewPayload::handle, NetworkDirection.PLAY_TO_CLIENT);
     }
 
     private static <T> void register(int id, Class<T> type, PacketCodec<FriendlyByteBuf, T> codec,

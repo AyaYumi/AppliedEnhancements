@@ -33,7 +33,7 @@ applies the saved value again. Multiplayer clients follow the server's setting.
 Calculations already accepted by AELIS and existing AELIS jobs keep their
 planning and execution support after switching off. To recalculate an exact
 request from an old confirmation screen, its grid must currently allow AELIS. Both settings use
-network protocol `1.2.2-forge-1`, and the server synchronizes live changes to clients.
+network protocol `1.2.3-forge-1`, and the server synchronizes live changes to clients.
 The standalone enhanced ME devices work with either setting.
 
 ### Recover a detached order
@@ -68,6 +68,7 @@ in their own section further down.
 | `crafting.enable_enhanced_material_calculation` | `false` | Show enhanced stored, crafted and missing counts in material previews |
 | `crafting.aelis.enable_automatic_planner` | `false` | Set the saved default for AELIS planning and its integration APIs |
 | `crafting.aelis.enable_plan_screen` | `true` | Use the AELIS confirmation screen on this client |
+| `crafting.aelis.tree_focus_auto_threshold` | `512` | Automatically open Craft Tree in Focus mode at or above this node count (`0` disables auto-switching) |
 | `crafting.aelis.enable_big_integer_planning` | `true` | Use exact arithmetic for large automatic AELIS requests. Explicit exact API requests keep their precision with either value |
 | `crafting.aelis.max_nodes` | `100000` | Maximum nodes analyzed per planning attempt, from `1000` to `1000000` |
 | `crafting.aelis.compile_budget_ms` | `2000` | Time allowed to analyze a plan, from `100` to `30000` milliseconds per attempt |
@@ -194,21 +195,24 @@ with either progress setting.
 
 ### Read and navigate the tree
 
-**Materials** and **Craft Tree** show the same plan. Open Craft Tree to load its
-recipe connections, then use the following controls.
+**Materials** and **Craft Tree** show the same plan (right-click a material row to
+locate it in Craft Tree). Open Craft Tree to inspect connections in **Graph**,
+**Outline**, or three-column **Focus** view (large graphs open in Focus automatically
+at `crafting.aelis.tree_focus_auto_threshold`).
 
-- Drag a card to move it, or drag empty space to pan.
+- In **Graph** view, drag a card to move it or drag empty space to pan. Use the toolbar
+  to switch vertical/horizontal orientation, hide stock-satisfied leaves, jump to the
+  next missing node, toggle the details inspector, or reset layout and folds.
 - Scroll over the canvas or use `−` / `+` to zoom. Click the percentage to fit
   the tree to the canvas.
 - Click a cycle-group heading to fold or expand it. External connections remain
-  attached to the group while folded.
-- Click a card to inspect it. When there is room, the right panel shows the item,
-  quantities and direct inputs. Scroll inside that panel to read more, or click
-  an input to locate its card.
+  attached while folded, and cycle headers show catalyst/carrier roles and seed counts.
+- Click a card to inspect it. The right panel shows the item, quantities, upstream
+  consumers, and direct inputs; click any consumer or input to jump to its card.
 - Search or filter to find materials. Press **Enter** in the tree search to jump to
   a match, or **Shift + Enter** to go to the previous one. Zoom out for an overview;
   click a node to zoom back in. Dashed connections in the detailed view indicate
-  alternative inputs. Use **Graph Help** on compact layouts to see the controls.
+  alternative inputs.
 - Open **Fullscreen** for more room, and press **Esc** to return.
 
 The cyclic quantity is included in the total crafted quantity. Hover over an item
@@ -288,7 +292,7 @@ enable_automatic_planner = true
 
 命令和 `AelisPlannerControlApi.setEnabled(...)` 修改本次运行中的状态。
 要保留重启后的默认值，请修改配置文件。重新加载通用配置后，会再次使用文件中保存的值。
-联机时以服务端为准，服务端会把实时开关同步给客户端，两种状态都使用网络协议 `1.2.2-forge-1`。
+联机时以服务端为准，服务端会把实时开关同步给客户端，两种状态都使用网络协议 `1.2.3-forge-1`。
 
 关闭后，已经被 AELIS 接受的计算和已有订单继续获得规划、执行支持。
 在旧确认页重新计算精确数量的请求时，该网络须仍可使用 AELIS。
@@ -335,6 +339,7 @@ enable_automatic_planner = true
 | `crafting.enable_enhanced_material_calculation` | `false` | 在材料预览中显示增强的库存、合成量和缺料统计 |
 | `crafting.aelis.enable_automatic_planner` | `false` | 保存 AELIS 规划和相关接口的默认开关 |
 | `crafting.aelis.enable_plan_screen` | `true` | 在当前客户端使用 AELIS 确认界面 |
+| `crafting.aelis.tree_focus_auto_threshold` | `512` | 合成树节点数达到该阈值时自动进入三栏聚焦视角（设为 `0` 关闭自动切换） |
 | `crafting.aelis.enable_big_integer_planning` | `true` | 对自动发起的大数量 AELIS 请求使用精确计算。显式精确 API 请求在两种取值下都保留精度 |
 | `crafting.aelis.max_nodes` | `100000` | 每次规划最多分析的节点数，可设为 `1000` 至 `1000000` |
 | `crafting.aelis.compile_budget_ms` | `2000` | 每次分析计划的时间预算，可设为 `100` 至 `30000` 毫秒 |
@@ -376,15 +381,14 @@ AELIS 开启时，新确认界面默认启用。想使用 AE2 原有界面，可
 将 `crafting.enable_progress_display` 设为 `true` 可显示详细阶段和实际进度。
 两种进度设置下都会显示等待动画。
 
-「材料列表」和「合成树」使用同一份计划。切到合成树后，可以进行以下操作。
+「材料列表」和「合成树」使用同一份计划（右键材料行可在合成树中定位对应节点）。切到合成树后，可在**图谱**、**大纲**与三栏**聚焦**视角间切换（节点数达到 `crafting.aelis.tree_focus_auto_threshold` 时自动进入聚焦视角）。
 
-- 拖动物品卡片调整位置，拖动空白处平移画布。
+- 在图谱视角中，拖动物品卡片调整位置，拖动空白处平移画布；可用工具栏切换纵横布局、隐藏已充足叶子分支、跳转下一个缺料节点、收起/展开详情面板，或重置拖拽与折叠状态。
 - 在画布上滚动或点击 `−` / `+` 缩放，点击百分比让整张树适应画布。
-- 点击循环组标题折叠或展开，折叠后跨组连线仍连接到分组。
-- 点击卡片查看详情。空间足够时，右侧显示物品、数量明细和直接依赖。
-  在面板中滚动可继续查看，点击依赖可定位对应卡片。
+- 点击循环组标题折叠或展开，折叠后跨组连线仍连接到分组，并显示催化剂/中转角色与种子借用/保留/缺口数量。
+- 点击卡片查看详情。右侧面板显示物品、数量明细、用于合成（上游）和直接依赖，点击任意上下游项可跳转定位。
 - 用搜索和筛选查找材料。在合成树搜索框中按 **回车** 定位匹配项，按 **Shift + 回车** 找上一项。
-  缩小后可看总览，点击节点可以放大。详细视图中的虚线表示可选输入；紧凑布局中的「图示说明」提供操作提示。
+  缩小后可看总览，点击节点可以放大。详细视图中的虚线表示可选输入。
 - 点击「全屏」扩大区域，按 **Esc** 返回。
 
 「其中循环」是计划合成量中通过循环配方制作的部分。悬停物品可查看完整数量。
